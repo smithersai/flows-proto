@@ -50,12 +50,12 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.19.0
+          node-version: "26.15.1"
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.4.5
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install jj
         uses: taiki-e/install-action@v2
@@ -151,11 +151,6 @@ jobs:
         env:
           PACK_DIR: ${{ runner.temp }}/release-packs
           PUBLISH_ORDER: ${{ runner.temp }}/publish-order.txt
-          # Trusted publishing (id-token: write) is the primary credential and
-          # needs nothing here. This maps the documented token fallback, since a
-          # GitHub environment secret is not exported into the step by itself:
-          # unset, it is empty and pnpm falls back to trusted publishing.
-          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
         run: |
           while read -r workspace tarball; do
@@ -164,7 +159,7 @@ jobs:
               echo "$spec is already published; leaving the immutable version in place."
               continue
             fi
-            pnpm publish "$PACK_DIR/$tarball" --provenance --access public --tag "$PUBLISH_DIST_TAG"
+            npm publish "$PACK_DIR/$tarball" --ignore-scripts --provenance --access public --tag "$PUBLISH_DIST_TAG"
           done < "$PUBLISH_ORDER"
       - name: Report the skipped publication
         if: env.DRY_RUN == 'true'
