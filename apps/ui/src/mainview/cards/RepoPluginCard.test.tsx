@@ -83,7 +83,7 @@ const targetsCard = (): Extract<Card, { kind: "targets" }> => ({
     warnings: [],
     targets: [
       { label: "//:check", target: "Shell.Test", kinds: ["test"], package: "//", name: "check", workspace: "." },
-      { label: "//:clippyFix", target: "Shell.Test", kinds: ["lint"], package: "//", name: "clippyFix", workspace: "aomi-sdk" }
+      { id: "sdk-clippy", label: "//:clippyFix", target: "Shell.Test", kinds: ["lint"], package: "//", name: "clippyFix", workspace: "aomi-sdk" }
     ]
   }
 })
@@ -150,6 +150,13 @@ describe("the targets card", () => {
     expect(button).not.toBeNull()
     button?.click()
     expect(ran).toEqual(["target.run r1 aomi-sdk //:clippyFix"])
+  })
+
+  test("a persisted target without an id remains visible but cannot run", () => {
+    const host = render(<TargetsCardBody card={targetsCard()} onRunCommand={() => {}} />)
+    const legacy = host.querySelector("[data-target-row=\"//:check\"]")
+    expect(legacy?.textContent).toContain("//:check")
+    expect(legacy?.querySelector("button")).toBeNull()
   })
 
   test("names the root workspace by the repository, never by the raw \".\" path token", () => {
