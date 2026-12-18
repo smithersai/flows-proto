@@ -135,6 +135,25 @@ describe("the composer hot path: typing never re-renders the transcript", () => 
     expect(view.renders()).toBe(before)
   })
 
+  test("keyboard selection follows the visible slash menu without taking focus", async () => {
+    const view = await mountCounted()
+    await view.act(() => view.controller.changeDraft("/"))
+    const options = view.host.querySelectorAll<HTMLButtonElement>(".slash-menu-item")
+    expect(options.length).toBeGreaterThan(1)
+    const input = textarea(view.host)!
+    input.focus()
+    let scrolled = false
+    options[1]!.scrollIntoView = () => {
+      scrolled = true
+    }
+    await view.act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+    })
+    expect(scrolled).toBe(true)
+    expect(options[1]!.getAttribute("aria-selected")).toBe("true")
+    expect(document.activeElement).toBe(input)
+  })
+
   test("the shell still re-renders for the session state it does read", async () => {
     const view = await mountCounted()
     const before = view.renders()
@@ -246,7 +265,9 @@ describe("the connect menu's open state lives in the store", () => {
     expect(store.session().connectMenuOpen).toBe(true)
 
     await view.act(() => {
-      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      // Dismissal is captured by the app shell. Press the editor outside
+      // the menu, as a user would when returning to their draft.
+      textarea(view.host)!.dispatchEvent(new Event("pointerdown", { bubbles: true }))
     })
 
     expect(store.session().connectMenuOpen).toBe(false)

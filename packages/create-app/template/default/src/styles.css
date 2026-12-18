@@ -22,8 +22,10 @@ code {
 
 .shell {
   display: grid;
-  grid-template-columns: 15rem 1fr;
+  grid-template-columns: 15rem minmax(0, 1fr);
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
 }
 
 .shell-sidebar {
@@ -53,12 +55,18 @@ code {
   text-decoration: none;
 }
 
-.shell-nav-item:hover {
+.shell :focus-visible {
+  outline: 2px solid var(--house-accent);
+  outline-offset: 3px;
+}
+
+.shell-nav-item:hover,
+.shell-nav-item[aria-current="page"] {
   background: var(--house-background);
 }
 
 .shell-main {
-  padding: 2.5rem 3rem;
+  padding: clamp(1rem, 4vw, 2.5rem) clamp(1rem, 5vw, 3rem);
 }
 
 .page {
@@ -76,6 +84,7 @@ code {
 }
 
 .composer-input {
+  min-width: 0;
   flex: 1;
   padding: 0.625rem 0.875rem;
   border: 1px solid var(--house-border);
@@ -123,4 +132,37 @@ code {
 .pane-body {
   margin: 0;
   color: var(--house-foreground-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shell-nav-item,
+  .composer-send {
+    transition: background-color 140ms, opacity 140ms;
+  }
+}
+
+@media (max-width: 40rem) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .shell-sidebar {
+    padding-block: 1rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--house-border);
+  }
+
+  .shell-wordmark {
+    margin-bottom: 0.75rem;
+  }
+
+  .shell-nav-item {
+    display: inline-block;
+    padding: 0.625rem;
+  }
+
+  .composer-send {
+    padding-inline: 0.875rem;
+  }
 }

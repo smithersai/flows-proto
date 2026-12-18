@@ -437,6 +437,12 @@ export function Composer({
   const slashOpen = slashMatches.length > 0 && !slashMenuLive.dismissed
   const slashHighlighted = Math.min(slashMenuLive.index, slashMatches.length - 1)
 
+  const slashList = useRef<HTMLDivElement>(null)
+  const highlightSlash = (index: number): void => {
+    slashList.current?.children[index]?.scrollIntoView?.({ block: "nearest" })
+    setSlashMenu({ draft, index, dismissed: false })
+  }
+
   const runSlashCommand = (name: string): void => {
     setSlashMenu({ draft: "", index: 0, dismissed: false })
     controller.changeDraft("")
@@ -452,20 +458,12 @@ export function Composer({
     if (!slashOpen) return
     if (event.key === "ArrowDown") {
       event.preventDefault()
-      setSlashMenu({
-        draft,
-        index: (slashHighlighted + 1) % slashMatches.length,
-        dismissed: false
-      })
+      highlightSlash((slashHighlighted + 1) % slashMatches.length)
       return
     }
     if (event.key === "ArrowUp") {
       event.preventDefault()
-      setSlashMenu({
-        draft,
-        index: (slashHighlighted + slashMatches.length - 1) % slashMatches.length,
-        dismissed: false
-      })
+      highlightSlash((slashHighlighted + slashMatches.length - 1) % slashMatches.length)
       return
     }
     if (event.key === "Enter" && !event.shiftKey) {
@@ -484,7 +482,7 @@ export function Composer({
     <>
       {slashOpen ?
         (
-          <div className="slash-menu" role="listbox" aria-label="Slash commands">
+          <div key={draft} ref={slashList} className="slash-menu" role="listbox" aria-label="Slash commands">
             {slashMatches.map((item, index) => (
               <button
                 type="button"
