@@ -16,7 +16,7 @@ ID or function name continues a single open call. With two calls open the
 same fragment is ambiguous and the stream fails. When adapting a provider
 that streams parallel calls, preserve the index or ID on every fragment.
 
-`OpenAIChatCompletions.protocol` accepts usage on the finish chunk or in a later chunk without choices. If the same counts arrive again after settlement, the stream skips the duplicate. A correction still emits a usage event. `ModelEvent.settledMessage` keeps the latest reported value of each counter.
+`OpenAIChatCompletions.protocol` combines usage across chunks. A finish chunk that supplies only an output count keeps the input count from an earlier chunk. After settlement, the stream skips repeated counts and emits corrections, including zero. `ModelEvent.settledMessage` keeps the latest reported value of each counter.
 
 ## Public API
 

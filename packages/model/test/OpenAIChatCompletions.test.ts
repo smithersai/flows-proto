@@ -94,6 +94,22 @@ describe("OpenAIChatCompletions.protocol.body", () => {
 })
 
 describe("OpenAIChatCompletions.protocol.stream", () => {
+  it("merges partial usage and honors corrected zero counts", () => {
+    const events = replayData([
+      JSON.stringify({ choices: [{}], usage: { prompt_tokens: 8, completion_tokens: 1 } }),
+      JSON.stringify({ choices: [{ finish_reason: "stop" }], usage: { completion_tokens: 2, total_tokens: 10 } }),
+      JSON.stringify({ choices: [], usage: { completion_tokens: 2, total_tokens: 10 } }),
+      JSON.stringify({ choices: [], usage: { completion_tokens: 0, total_tokens: 8 } }),
+      JSON.stringify({ choices: [], usage: { prompt_tokens: 8 } })
+    ])
+    expect(events).toEqual([
+      Events.ModelEvent.Usage({ inputTokens: 8, outputTokens: 2, totalTokens: 10 }),
+      Events.ModelEvent.Settle({ type: "settle", stopReason: "stop" }),
+      Events.ModelEvent.Usage({ outputTokens: 0, totalTokens: 8 })
+    ])
+    expect(Events.settledMessage(events).usage).toEqual({ inputTokens: 8, outputTokens: 0, totalTokens: 8 })
+  })
+
   it("emits usage once when the final chunk repeats the finish counters", () => {
     const usage = { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }
     const events = replayData([

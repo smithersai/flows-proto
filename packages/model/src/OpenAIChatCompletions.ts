@@ -301,13 +301,14 @@ const stepEvent = (
   if (state.settled) {
     if (usage === undefined || usage === null) return { state, events: [] }
     const previous = state.usage
+    const merged = { ...previous, ...usage }
     if (
       previous !== undefined &&
-      previous.prompt_tokens === usage.prompt_tokens &&
-      previous.completion_tokens === usage.completion_tokens &&
-      previous.total_tokens === usage.total_tokens
+      previous.prompt_tokens === merged.prompt_tokens &&
+      previous.completion_tokens === merged.completion_tokens &&
+      previous.total_tokens === merged.total_tokens
     ) return { state, events: [] }
-    return { state: { ...state, usage }, events: [usageEvent(usage)] }
+    return { state: { ...state, usage: merged }, events: [usageEvent(usage)] }
   }
   const choice = event.choices?.[0]
   if (choice === undefined) return { state, events: usage === undefined || usage === null ? [] : [usageEvent(usage)] }
@@ -315,7 +316,7 @@ const stepEvent = (
   const events: Array<ModelEvent.ModelEvent> = []
   let current: State = {
     ...state,
-    ...(usage === undefined || usage === null ? {} : { usage }),
+    ...(usage === undefined || usage === null ? {} : { usage: { ...state.usage, ...usage } }),
     ...(event.id === undefined ? {} : { responseId: event.id })
   }
   if (delta?.content !== undefined && delta.content !== null && delta.content !== "") {
