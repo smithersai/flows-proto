@@ -47,3 +47,33 @@ describe("WithCache", () => {
     expectTypeOf(WithCache.withCache).parameters.toEqualTypeOf<[inner: Flow.Any]>()
   })
 })
+
+describe("WithCache nesting", () => {
+  it("accepts an already sealed wrapper and keeps a single inner step", () => {
+    const inner = Flow.make({
+      name: "read",
+      input: Schema.String,
+      output: Schema.String,
+      effects: Effects.make({
+        reads: ["workspace/**"],
+        writes: [],
+        mode: "hermetic",
+        onConflict: "serialize"
+      }),
+      body: () => Node.dynamic({ output: Schema.String })
+    })
+    const once = WithCache.withCache(inner)
+    const twice = WithCache.withCache(once)
+    const graph = Graph.build(twice, "file")
+
+    expect((once as typeof inner).effects).toMatchObject({ tier: "sealed" })
+    expect((twice as typeof inner).name).toBe("withCache(withCache(read))")
+    expect((twice as typeof inner).effects).toMatchObject({
+      reads: ["workspace/**"],
+      writes: [],
+      mode: "hermetic",
+      tier: "sealed"
+    })
+    expect(Graph.nodes(graph).filter((node) => node.kind === "Dynamic")).toHaveLength(1)
+  })
+})

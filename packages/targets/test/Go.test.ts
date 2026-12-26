@@ -81,3 +81,30 @@ describe("S.Go", () => {
     )
   })
 })
+
+describe("S.Go.Toolchain experiments", () => {
+  it("copies and freezes experiments so later caller mutation cannot leak in", () => {
+    const experiments = ["jsonv2"]
+    const toolchain = S.Go.Toolchain({
+      mod: S.file("//go.mod"),
+      sum: S.file("//go.sum"),
+      versions: nix,
+      experiments
+    })
+    experiments.push("synctest")
+    expect(toolchain.experiments).toEqual(["jsonv2"])
+    expect(Object.isFrozen(toolchain.experiments)).toBe(true)
+    expect(Object.isFrozen(experiments)).toBe(false)
+  })
+
+  it("defaults omitted experiments to an empty frozen list and rejects empty names", () => {
+    const options = { mod: S.file("//go.mod"), sum: S.file("//go.sum"), versions: nix }
+    const toolchain = S.Go.Toolchain(options)
+    expect(toolchain.experiments).toEqual([])
+    expect(Object.isFrozen(toolchain.experiments)).toBe(true)
+    expect(toolchain.cgo).toBeUndefined()
+    expect(() => S.Go.Toolchain({ ...options, experiments: ["jsonv2", ""] })).toThrow(
+      /experiments must be non-empty strings/
+    )
+  })
+})

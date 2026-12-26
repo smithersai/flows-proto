@@ -75,3 +75,39 @@ describe("Event", () => {
       .toEqual(Outcome.park("timer", "t"))
   })
 })
+
+describe("Event chain scoping", () => {
+  it("keeps root, child, and nested child events apart when links and ordinals collide", () => {
+    const child = "/1.0"
+    const nested = "/1.0/1.0"
+    const childScript = Script.make("return done(1)")
+    const events: ReadonlyArray<Event.Event> = [
+      { _tag: "ChainStarted", chain: child, envelope: null, goal: "child" },
+      { _tag: "LinkEnded", chain: child, link: 0, outcome: Outcome.to(childScript) },
+      { _tag: "LinkAuthored", chain: child, link: 1, script: childScript },
+      { _tag: "LinkAuthored", link: 1, script },
+      settledCall(1, 0, "root"),
+      { ...settledCall(1, 0, "child"), chain: child },
+      { ...settledCall(1, 0, "nested"), chain: nested },
+      rejection(1, 1, "root"),
+      { ...rejection(1, 1, "child"), chain: child },
+      { ...rejection(1, 1, "nested"), chain: nested }
+    ]
+
+    expect(Event.started(events)).toBe(false)
+    expect(Event.started(events, child)).toBe(true)
+    expect(Event.started(events, nested)).toBe(false)
+    expect(Event.linkCount(events)).toBe(0)
+    expect(Event.linkCount(events, child)).toBe(1)
+    expect(Event.linkCount(events, nested)).toBe(0)
+    expect(Event.authored(events, 1)).toEqual(script)
+    expect(Event.authored(events, 1, child)).toEqual(childScript)
+    expect(Event.authored(events, 1, nested)).toBeUndefined()
+
+    for (const [chain, name] of [["", "root"], [child, "child"], [nested, "nested"]] as const) {
+      expect(Event.settled(events, 1, chain).get(0)?.name).toBe(name)
+      expect(Event.rejected(events, 1, chain).get(1)?.observation.message).toBe(name)
+      expect(Event.observations(events, 1, chain)).toEqual([{ kind: "catalog", message: name }])
+    }
+  })
+})
