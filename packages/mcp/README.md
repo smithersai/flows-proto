@@ -2,28 +2,42 @@
 
 Model Context Protocol client and flow adapter for `flows`.
 
-A remote MCP server's tools are not a second kind of capability the harness
-has to know about. `@smthrs/harness/FlowBinding`'s own contract already
-names this case: "a standard filesystem flow, a memory flow, an incoming MCP
-tool, a durable child agent" are all just a flow declaration plus the code
-that runs it. This package is the code that runs it — a stdio JSON-RPC
-client for the handshake and `tools/list`/`tools/call`, and a projector that
-turns the resulting tool catalog into one `FlowBinding.Binding` per tool.
+Connect a local stdio server, fetch its tool catalog once and expose each
+tool as a flow. The package root exports `McpClient`, `McpFlows` and
+`McpError` as namespaces. The matching subpaths are also available.
 
-## Usage
+## Try the local server
+
+After installing the workspace dependencies, run the following command from
+the repository root. The [integration test](test/RealServer.integration.test.ts)
+starts a child process with Node.js and communicates over real stdio.
+
+```sh
+pnpm --dir packages/mcp exec vitest run test/RealServer.integration.test.ts --coverage.enabled=false
+```
+
+The connected fixture lists `mcp/connected/add` and `mcp/connected/error`.
+If you receive `invalid_response` while connecting, check the entire
+`tools/list` response. Every entry must have a nonempty string name. A null
+entry fails the catalog even when an earlier entry is valid.
+
+## List flows from your server
+
+Pass an executable and its arguments to this function. Keep any calls to
+the resulting bindings inside the scope that owns the connection. This
+example returns only the names, which remain usable after the server exits.
 
 ```ts
-import * as McpFlows from "@smthrs/mcp/McpFlows"
+import { NodeServices } from "@effect/platform-node"
+import { McpFlows } from "@smthrs/mcp"
 import { Effect } from "effect"
 
-const source = yield* McpFlows.connected({
-  server: "github",
-  command: "npx",
-  args: ["-y", "@modelcontextprotocol/server-github"]
-})
-// source: FlowBinding.Source — pass it to FlowBinding.catalog(...) alongside
-// StandardFlows.filesystem(...), StandardFlows.shell(...), and any other
-// sources the host composes.
+export const listNames = (command: string, args: string[]) =>
+  Effect.scoped(Effect.gen(function*() {
+    const source = yield* McpFlows.connected({ server: "local", command, args })
+    const bindings = yield* source.bindings()
+    return bindings.map((binding) => binding.descriptor.name)
+  })).pipe(Effect.provide(NodeServices.layer))
 ```
 
 `McpFlows.connected` needs `ChildProcessSpawner` and a `Scope` in its

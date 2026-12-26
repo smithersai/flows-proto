@@ -53,6 +53,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       succeed(request, { notTools: [] })
       return
     }
+    if (mode === "list-null-entry") {
+      succeed(request, { tools: [{ name: "first" }, null] })
+      return
+    }
     if (mode === "list-no-name") {
       succeed(request, { tools: [{}] })
       return
@@ -141,6 +145,7 @@ describe("McpClient against a real MCP server", () => {
 
   it.each([
     ["list-not-array", "tools/list did not return a tools array"],
+    ["list-null-entry", "tools/list returned a tool with no name"],
     ["list-no-name", "tools/list returned a tool with no name"],
     ["list-empty-name", "tools/list returned a tool with no name"]
   ])("rejects a malformed catalog in %s mode", async (mode, message) => {

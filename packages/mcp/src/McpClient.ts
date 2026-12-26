@@ -100,8 +100,8 @@ const asToolList = (
       readonly name?: unknown
       readonly description?: unknown
       readonly inputSchema?: unknown
-    }
-    if (typeof record.name !== "string" || record.name === "") {
+    } | null
+    if (typeof record?.name !== "string" || record.name === "") {
       return Result.fail(invalidResponse(server, "tools/list returned a tool with no name"))
     }
     described.push({
