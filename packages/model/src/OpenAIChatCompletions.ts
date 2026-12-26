@@ -175,9 +175,8 @@ type ChatCompletionChunk = typeof ChatCompletionChunk.Type
 /**
  * What the adapter must carry between chunks of one Chat Completions stream:
  * whether the (single, id-less) text part has opened, and the in-flight tool
- * calls keyed by their stream position, since a delta only ever repeats the
- * provider tool call's array `index` — the `id` and `function.name` arrive
- * once, on the first delta for that index.
+ * calls keyed by their stream position. Providers can omit the index and
+ * send the id and function name only when they open a tool call.
  *
  * @category models
  * @since 0.1.0
@@ -238,7 +237,13 @@ const toolIndex = (state: State, call: typeof ChunkToolCall.Type): number => {
       if (callId === call.id) return Number(index)
     }
   }
-  return Object.keys(state.callIdByIndex).reduce((next, index) => Math.max(next, Number(index) + 1), 0)
+  // Only an argument fragment with one possible destination can omit both identifiers.
+  const indexes = Object.keys(state.callIdByIndex)
+  if (
+    indexes.length === 1 && call.id === undefined && call.function?.name === undefined &&
+    call.function?.arguments !== undefined
+  ) return Number(indexes[0])
+  return indexes.reduce((next, index) => Math.max(next, Number(index) + 1), 0)
 }
 
 const stepToolCall = (

@@ -114,6 +114,35 @@ describe("OpenAIChatCompletions.protocol.stream", () => {
     ])
   })
 
+  it("attaches an argument fragment without identifiers to the only open tool call", () => {
+    const calls = (call: unknown) => JSON.stringify({ choices: [{ delta: { tool_calls: [call] } }] })
+    expect(replayData([
+      calls({ index: 4, id: "weather", function: { name: "forecast", arguments: "{" } }),
+      calls({ function: { arguments: "}" } }),
+      JSON.stringify({ choices: [{ finish_reason: "tool_calls" }] })
+    ])).toEqual([
+      { type: "tool-call-start", id: "weather", name: "forecast" },
+      { type: "tool-call-delta", id: "weather", arguments: "{" },
+      { type: "tool-call-delta", id: "weather", arguments: "}" },
+      { type: "tool-call-end", id: "weather", arguments: "{}" },
+      { type: "settle", stopReason: "tool-calls" }
+    ])
+  })
+
+  it("rejects an anonymous argument fragment when two tool calls are open", () => {
+    const calls = [
+      { id: "left", function: { name: "first" } },
+      { id: "right", function: { name: "second" } }
+    ]
+    const [state] = step(
+      OpenAIChatCompletions.protocol.stream.initial(streamRequest),
+      JSON.stringify({ choices: [{ delta: { tool_calls: calls } }] })
+    )
+    const fragment = { function: { arguments: "{}" } }
+    expect(() => step(state, JSON.stringify({ choices: [{ delta: { tool_calls: [fragment] } }] })))
+      .toThrow(/without a name/)
+  })
+
   it("separates recorded parallel Gemini tool calls that omit indexes", () => {
     expect(replayData(fixture("parallel-tool-calls.sse"))).toEqual([
       { type: "tool-call-start", id: "call_365409", name: "get_weather" },
