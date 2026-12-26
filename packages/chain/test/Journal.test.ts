@@ -14,6 +14,17 @@ const withJournal = <A, E>(
   )
 
 describe("Journal", () => {
+  it("isolates the journal from later edits to its seed array", async () => {
+    const seed: Array<Event.Event> = [started]
+    const layer = Journal.layerMemory(seed)
+    seed.push({ _tag: "LinkEnded", link: 0, outcome: { _tag: "Done", value: null } })
+    const events = await withJournal(layer, (journal) => {
+      seed.shift()
+      return journal.read
+    })
+    expect(events).toEqual([started])
+  })
+
   it("appends and reads in order", async () => {
     const events = await withJournal(Journal.layerMemory(), (journal) =>
       Effect.gen(function*() {

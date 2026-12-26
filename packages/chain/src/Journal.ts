@@ -87,16 +87,18 @@ export const layerNoop = (overrides: Partial<Service> = {}): Layer.Layer<Journal
 
 /**
  * An in-memory journal over a `Ref`, optionally seeded with prior events —
- * the seed is how tests replay and resume a chain.
+ * the seed is how tests replay and resume a chain. Snapshot the array when
+ * creating the layer so later edits cannot change history or append positions.
  *
  * @category layers
  * @since 0.1.0
  * @slop
  */
-export const layerMemory = (initial: ReadonlyArray<Event.Event> = []): Layer.Layer<Journal> =>
-  Layer.effect(Journal)(
+export const layerMemory = (initial: ReadonlyArray<Event.Event> = []): Layer.Layer<Journal> => {
+  const seed = [...initial]
+  return Layer.effect(Journal)(
     Effect.gen(function*() {
-      const ref = yield* Ref.make<ReadonlyArray<Event.Event>>(initial)
+      const ref = yield* Ref.make<ReadonlyArray<Event.Event>>(seed)
       return make({
         append: Effect.fn("Journal.append")((event, expectedPosition) =>
           Ref.modify(ref, (events) =>
@@ -116,3 +118,4 @@ export const layerMemory = (initial: ReadonlyArray<Event.Event> = []): Layer.Lay
       })
     })
   )
+}
