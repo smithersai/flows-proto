@@ -94,6 +94,34 @@ describe("OpenAIChatCompletions.protocol.body", () => {
 })
 
 describe("OpenAIChatCompletions.protocol.stream", () => {
+  it("emits usage once when the final chunk repeats the finish counters", () => {
+    const usage = { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }
+    const events = replayData([
+      JSON.stringify({ choices: [{ finish_reason: "stop" }], usage }),
+      JSON.stringify({ choices: [], usage })
+    ])
+    expect(events).toEqual([
+      Events.ModelEvent.Usage({ inputTokens: 8, outputTokens: 2, totalTokens: 10 }),
+      Events.ModelEvent.Settle({ type: "settle", stopReason: "stop" })
+    ])
+  })
+
+  it("reports corrected trailing counters once without settling again", () => {
+    const first = { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 }
+    const corrected = { ...first, completion_tokens: 3, total_tokens: 11 }
+    const events = replayData([
+      JSON.stringify({ choices: [{ finish_reason: "stop" }], usage: first }),
+      JSON.stringify({ choices: [], usage: null }),
+      JSON.stringify({ choices: [], usage: corrected }),
+      JSON.stringify({ choices: [], usage: corrected })
+    ])
+    expect(events).toEqual([
+      Events.ModelEvent.Usage({ inputTokens: 8, outputTokens: 2, totalTokens: 10 }),
+      Events.ModelEvent.Settle({ type: "settle", stopReason: "stop" }),
+      Events.ModelEvent.Usage({ inputTokens: 8, outputTokens: 3, totalTokens: 11 })
+    ])
+  })
+
   it("replays a recorded Gemini text completion and settles once", () => {
     expect(replayData(fixture("text.sse"))).toEqual([
       { type: "text-start", id: "text-0" },

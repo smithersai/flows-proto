@@ -192,8 +192,8 @@ export interface State {
 
 const TEXT_ID = "text-0"
 
-const usageEvent = (usage: typeof ChunkUsage.Type | null | undefined): ModelEvent.ModelEvent | undefined =>
-  usage === null || usage === undefined ? undefined : ModelEvent.ModelEvent.Usage({
+const usageEvent = (usage: typeof ChunkUsage.Type): ModelEvent.UsageEvent =>
+  ModelEvent.ModelEvent.Usage({
     inputTokens: usage.prompt_tokens,
     outputTokens: usage.completion_tokens,
     totalTokens: usage.total_tokens
@@ -295,19 +295,27 @@ const stepEvent = (
       providerCode: typeof error.code === "string" ? error.code : undefined
     })
   }
-  const usage = usageEvent(event.usage)
-  // Both Ollama and api.openai.com send one final, choice-less chunk carrying
-  // only `usage` after the chunk with `finish_reason`, so it must be read
-  // even once `state.settled` is already true; nothing else may run past
-  // settlement.
-  if (state.settled) return { state, events: usage === undefined ? [] : [usage] }
+  const usage = event.usage
+  // A final choice-less chunk can provide the first counters, repeat those
+  // on the finish chunk, or correct them. Only forward new information.
+  if (state.settled) {
+    if (usage === undefined || usage === null) return { state, events: [] }
+    const previous = state.usage
+    if (
+      previous !== undefined &&
+      previous.prompt_tokens === usage.prompt_tokens &&
+      previous.completion_tokens === usage.completion_tokens &&
+      previous.total_tokens === usage.total_tokens
+    ) return { state, events: [] }
+    return { state: { ...state, usage }, events: [usageEvent(usage)] }
+  }
   const choice = event.choices?.[0]
-  if (choice === undefined) return { state, events: usage === undefined ? [] : [usage] }
+  if (choice === undefined) return { state, events: usage === undefined || usage === null ? [] : [usageEvent(usage)] }
   const delta = choice.delta
   const events: Array<ModelEvent.ModelEvent> = []
   let current: State = {
     ...state,
-    ...(event.usage === undefined || event.usage === null ? {} : { usage: event.usage }),
+    ...(usage === undefined || usage === null ? {} : { usage }),
     ...(event.id === undefined ? {} : { responseId: event.id })
   }
   if (delta?.content !== undefined && delta.content !== null && delta.content !== "") {
@@ -339,7 +347,7 @@ const stepEvent = (
     const terminal = settle(
       current,
       Object.keys(current.callIdByIndex).length > 0 ? "tool-calls" : stopReasonOf(choice.finish_reason),
-      usageEvent(event.usage ?? current.usage)
+      current.usage === undefined ? undefined : usageEvent(current.usage)
     )
     return { state: terminal.state, events: [...events, ...terminal.events] }
   }
