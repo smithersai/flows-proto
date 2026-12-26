@@ -2,9 +2,19 @@
 
 Schema-first Effect model protocols, routes, and streaming events for flows. It separates provider-neutral model requests from provider framing, authentication, endpoint selection, transport execution, and event normalization.
 
+## Check a tool call offline
+
+After installing workspace dependencies, run the [Chat Completions tests](test/OpenAIChatCompletions.test.ts)
+from the repository root. They replay local stream data without provider credentials.
+
 ```sh
-npm install @smthrs/model
+pnpm --dir packages/model exec vitest run test/OpenAIChatCompletions.test.ts --coverage.enabled=false
 ```
+
+A tool call can arrive in pieces. An argument fragment without an index,
+ID or function name continues a single open call. With two calls open the
+same fragment is ambiguous and the stream fails. When adapting a provider
+that streams parallel calls, preserve the index or ID on every fragment.
 
 ## Public API
 
@@ -23,7 +33,8 @@ The root entry point exports these namespaces; each is also importable from `@sm
 | `ModelEvent`        | `settledMessage`, `Usage`, `TextStart`, `TextDelta`, `TextEnd`, `ThinkingStart`, `ThinkingDelta`, `ThinkingEnd`, `ToolCallStart`, `ToolCallDelta`, `ToolCallEnd`, `UsageEvent`, `Settle`, `ModelEvent`                                                                              | Defines normalized streaming events and settled-message projection.               |
 | `ModelRequest`      | `JsonObject`, `StopReason`, `SystemPart`, `TextPart`, `ThinkingPart`, `ToolCallPart`, `ToolResultPart`, `ContentPart`, `AssistantContentPart`, `UserMessage`, `AssistantMessage`, `ToolMessage`, `Message`, `ToolDefinition`, `ReasoningEffort`, `GenerationParams`, `ModelRequest` | Supplies schemas and inferred types for provider-neutral requests.                |
 | `OpenAICompatible`  | `make`                                                                                                                                                                                                                                                                              | Builds routes for OpenAI-compatible chat protocols.                               |
-| `OpenAIResponses`   | `Body`, `State`, `protocol`                                                                                                                                                                                                                                                         | Implements OpenAI Responses request encoding and stream decoding.                 |
+| `OpenAIChatGPT`     | `defaultBaseUrl`, `clientHeaders`, `make`                                                                                                                                                                                                                                           | Builds a ChatGPT subscription route for the Responses protocol.                   |
+| `OpenAIResponses`   | `Body`, `ChatGPTBody`, `State`, `protocol`, `chatgptProtocol`                                                                                                                                                                                                                       | Implements OpenAI Responses request encoding and stream decoding.                 |
 | `Protocol`          | `Protocol`, `ProtocolBody`, `ProtocolStream`, `make`, `jsonEvent`                                                                                                                                                                                                                   | Defines and constructs provider protocol codecs.                                  |
 | `RequestExecutor`   | `ErrorClassifier`, `ExecuteOptions`, `RequestError`, `RequestExecutor`, `make`, `layer`                                                                                                                                                                                             | Executes framed HTTP model requests through the kernel HTTP client.               |
 | `Route`             | `PreparedRequest`, `Config`, `Route`, `prepare`, `make`, `toModel`, `layer`, `anthropic`, `openai`                                                                                                                                                                                  | Combines endpoint, auth, protocol, and transport into a Model layer.              |
