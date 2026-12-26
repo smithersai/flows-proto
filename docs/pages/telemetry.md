@@ -8,7 +8,9 @@ How an application exports what the stores already measure. The spans and counte
 
 ## One layer
 
-`@smthrs/observability` composes Effect's own OTLP logger, metrics exporter, and tracer (`effect/unstable/observability`) into one layer with the flows service identity as the default resource. It depends on `effect` alone: no OpenTelemetry SDK is involved, and nothing in it resolves a `node:` built-in, so the same entry point bundles for Node and for the browser.
+The `@smthrs/observability/Otlp` module combines Effect's OTLP logger, metrics exporter and tracer in one layer. It uses the flows service identity by default and works in Node and browsers without loading an OpenTelemetry SDK.
+
+The package also includes SDK integrations. Import `@smthrs/observability/NodeOtel` for Node's OTLP/HTTP exporters or `@smthrs/observability/BrowserOtel` for browser processors and readers you supply. These modules are available only by subpath so the root entry can bundle for browsers.
 
 ```typescript
 import * as Otlp from "@smthrs/observability/Otlp"
