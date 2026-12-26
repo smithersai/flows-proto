@@ -20,3 +20,16 @@ describe("FlowEngine.Lineage", () => {
     expect(FlowEngine.makeInstance(flow, "run-1").lineageId).toBe("run-1/root")
   })
 })
+
+describe("FlowEngine.Lineage nesting", () => {
+  it("extends the parent's lineage id by exactly one segment at every depth", () => {
+    const path = ["agent", "step-3", "agent", "root"]
+    path.forEach((segment, depth) => {
+      const parent = FlowEngine.Lineage.make("run-1", path.slice(0, depth))
+      const child = FlowEngine.Lineage.make("run-1", path.slice(0, depth + 1))
+      expect(child).toBe(`${parent}/${segment}`)
+    })
+    // Repeated segments, and one spelled like the root, stay in the address.
+    expect(FlowEngine.Lineage.make("run-1", path)).toBe("run-1/root/agent/step-3/agent/root")
+  })
+})

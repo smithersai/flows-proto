@@ -122,3 +122,30 @@ describe("ControlSchema", () => {
     roundTrip(ControlSchema.Receipt, { _tag: "Terminal", runId: "run-1", status: "completed" })
   })
 })
+
+describe("ApprovalTarget", () => {
+  it("requires node identifiers when decoding a Node target", () => {
+    const envelope = {
+      capabilities: [],
+      flows: [],
+      budget: {}
+    }
+
+    roundTrip(ControlSchema.ApprovalTarget, {
+      _tag: "Node",
+      runId: "run-1",
+      requestId: "request-1",
+      digest: "sha256:node",
+      envelope
+    })
+
+    expect(() =>
+      Schema.decodeUnknownSync(ControlSchema.ApprovalTarget)({
+        _tag: "Node",
+        planId: "plan-1",
+        digest: "sha256:node",
+        envelope
+      })
+    ).toThrow()
+  })
+})

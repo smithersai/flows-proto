@@ -211,3 +211,20 @@ describe("Permission construction and PlatformError projection", () => {
     expect(fromPlatformError(doublyWrapped)).toStrictEqual(Option.none())
   })
 })
+
+describe("Configured permission rules", () => {
+  it("clears the configured deny veto when a later configured ask matches", () => {
+    expect(
+      evaluate(
+        [
+          [
+            rule("deny", "fs:*", "/workspace/**"),
+            rule("ask", "fs:read", "/workspace/readme.md")
+          ],
+          [rule("allow", "fs:read", "/workspace/readme.md")]
+        ],
+        capability
+      )
+    ).toBe("allow")
+  })
+})

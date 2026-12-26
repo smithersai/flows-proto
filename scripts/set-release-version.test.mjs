@@ -79,3 +79,44 @@ test("workspace discovery follows every pnpm-workspace package glob", () => {
   assert.equal(directories.has("apps/tui"), true)
   assert.equal(directories.has("apps/ui"), true)
 })
+
+test("retarget clears every mismatch across peer, optional, and private manifests", () => {
+  const version = "0.1.0-next.0"
+  const entries = [
+    {
+      directory: "packages/flows",
+      manifest: {
+        name: "@smthrs/flows",
+        version,
+        peerDependencies: { "@smthrs/kernel": "0.1.0", effect: "4.0.0-rc.108" },
+        optionalDependencies: { "@smthrs/kernel": "0.1.0" }
+      }
+    },
+    {
+      directory: "packages/kernel",
+      manifest: {
+        name: "@smthrs/kernel",
+        private: true,
+        version: "0.0.0",
+        devDependencies: { "@smthrs/flows": "0.1.0" },
+        peerDependencies: { "@smthrs/flows": "catalog:" }
+      }
+    }
+  ]
+
+  assert.deepEqual(mismatches(entries, version), [
+    "packages/flows: peerDependencies.@smthrs/kernel is 0.1.0, expected 0.1.0-next.0",
+    "packages/flows: optionalDependencies.@smthrs/kernel is 0.1.0, expected 0.1.0-next.0",
+    // The private version is not drift, but its stale range still is.
+    "packages/kernel: devDependencies.@smthrs/flows is 0.1.0, expected 0.1.0-next.0"
+  ])
+
+  const retargeted = entries.map(({ directory, manifest }) => ({
+    directory,
+    manifest: retarget(manifest, version, workspaceNames)
+  }))
+  assert.deepEqual(mismatches(retargeted, version), [])
+  assert.equal(retargeted[0].manifest.peerDependencies.effect, "4.0.0-rc.108")
+  assert.equal(retargeted[1].manifest.version, "0.0.0")
+  assert.equal(retargeted[1].manifest.peerDependencies["@smthrs/flows"], "catalog:")
+})

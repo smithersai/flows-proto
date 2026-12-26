@@ -135,3 +135,9 @@ describe("Sha256.Digest boundaries", () => {
     expect(error.message).toContain("^[0-9a-f]{64}$")
   })
 })
+
+it("explains why a digest cannot be encoded", () => {
+  const digest = Schema.decodeUnknownSync(Sha256.Digest)(ABC_DIGEST)
+  const error = Effect.runSync(Effect.flip(Schema.encodeEffect(Sha256)(digest)))
+  expect(error.message).toContain("A digest cannot be converted back into its source bytes")
+})

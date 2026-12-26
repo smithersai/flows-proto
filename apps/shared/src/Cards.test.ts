@@ -42,3 +42,26 @@ describe("the repo-plugin card", () => {
     expect(CardSchema.safeParse({ ...base, kind: "repo-plugin", payload: { repoId: "r1" } }).success).toBe(false)
   })
 })
+
+describe("the status card", () => {
+  const parseProgress = (payload: { progress?: number }) =>
+    CardSchema.safeParse({ ...base, id: "status-1", kind: "status", payload })
+
+  test("progress is optional and accepts both ends of the 0..1 range", () => {
+    for (const payload of [{}, { progress: 0 }, { progress: 0.5 }, { progress: 1 }]) {
+      const result = parseProgress(payload)
+      expect(result.success).toBe(true)
+      if (!result.success) continue
+      expect(result.data.payload).toEqual(payload)
+    }
+  })
+
+  test("progress outside the 0..1 range is rejected at the progress field", () => {
+    for (const progress of [-0.01, 1.01, 50]) {
+      const result = parseProgress({ progress })
+      expect(result.success).toBe(false)
+      if (result.success) continue
+      expect(result.error.issues.map((issue) => issue.path)).toEqual([["payload", "progress"]])
+    }
+  })
+})

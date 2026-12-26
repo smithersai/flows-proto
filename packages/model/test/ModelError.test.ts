@@ -84,3 +84,11 @@ describe("protocol classification", () => {
     expect(new ModelError({ code: "call_timeout", message: "budget" }).retryable).toBe(true)
   })
 })
+
+describe("ModelError.retryable", () => {
+  it("keeps exhausted quota terminal despite retryable HTTP statuses", () => {
+    for (const httpStatus of [429, 500, 599]) {
+      expect(new ModelError({ code: "quota_exceeded", message: "Quota exhausted", httpStatus }).retryable).toBe(false)
+    }
+  })
+})

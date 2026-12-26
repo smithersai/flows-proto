@@ -50,3 +50,11 @@ describe("Rpc.isReply", () => {
     expect(Rpc.isReply({ jsonrpc: "2.0" })).toBe(false)
   })
 })
+
+describe("Rpc.isReply on server-initiated requests", () => {
+  it("is false for a parsed request that carries both a numeric id and a method", () => {
+    const message = Rpc.parse(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+    expect(message).toEqual({ jsonrpc: "2.0", id: 1, method: "ping" })
+    expect(message !== undefined && Rpc.isReply(message)).toBe(false)
+  })
+})

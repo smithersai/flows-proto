@@ -84,3 +84,27 @@ describe("Runner", () => {
     expect(output).toEqual({ startedConcurrently: true, blocked: true })
   })
 })
+
+describe("Runner.makeNoop", () => {
+  it("skips score execution for submitted and batched jobs", async () => {
+    let executions = 0
+    const job: Runner.Job = {
+      identity: "disabled",
+      observation: { targetStepKey: "t", scorerKey: "s" },
+      at: 0,
+      score: Effect.sync(() => {
+        executions += 1
+        return { score: 1 }
+      })
+    }
+    const runner = Runner.makeNoop()
+    const output = await Effect.runPromise(
+      Effect.gen(function*() {
+        yield* runner.submit(job)
+        return yield* runner.runBatch([job])
+      })
+    )
+    expect(output).toEqual([])
+    expect(executions).toBe(0)
+  })
+})

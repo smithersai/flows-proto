@@ -75,3 +75,28 @@ describe("Jj constructor", () => {
       expect(yield* (Effect.flip(jj.diff("a", "b")))).toMatchObject({ code: "not_installed", method: "diff" })
     }))
 })
+
+describe("isJjError", () => {
+  it("accepts jj errors by their durable tag, including plain objects that lost their prototype", () => {
+    expect(Jj.isJjError(Jj.jjError({ code: "unknown", method: "status" }))).toBe(true)
+    expect(Jj.isJjError({ _tag: "@smthrs/jj/JjError", code: "unknown", message: "unknown: Jj.status" })).toBe(true)
+  })
+
+  it("rejects nullish, primitive, untagged and foreign-tagged failures without throwing", () => {
+    const others: ReadonlyArray<unknown> = [
+      null,
+      undefined,
+      "@smthrs/jj/JjError",
+      42,
+      {},
+      new Error("unknown: Jj.status"),
+      { _tag: undefined },
+      { _tag: "JjError" },
+      { _tag: "PlatformError", code: "unknown", message: "unknown: Jj.status" }
+    ]
+
+    for (const other of others) {
+      expect(Jj.isJjError(other)).toBe(false)
+    }
+  })
+})

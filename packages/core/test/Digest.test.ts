@@ -64,3 +64,13 @@ describe("Digest", () => {
       expect(() => Digest.crypto.nextIntUnsafe()).toThrow(/hashing only/)
     }))
 })
+
+describe("Digest.digest", () => {
+  it.effect("hashes only the visible bytes of a subarray", () =>
+    platform(Effect.gen(function*() {
+      const bytes = Uint8Array.of(0xff, 0x00, 0x80, 0x7f, 0xfe)
+      const view = bytes.subarray(1, 4)
+      const injected = yield* Schema.decodeUnknownEffect(Sha256)(view.slice())
+      expect(Digest.digest(view)).toBe(injected)
+    })))
+})

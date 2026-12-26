@@ -59,3 +59,36 @@ describe("createWebAgent", () => {
     ])
   })
 })
+
+describe("createWebAgent", () => {
+  test("publishes a terminal error when the stream ends after a delta", async () => {
+    const fetchImpl: FetchLike = async () => new Response(
+      JSON.stringify({ runId: "run-1", type: "delta", kind: "text", text: "partial" }) + "\n",
+      { status: 200 }
+    )
+    const frames: Array<AgentTurnFrame> = []
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const agent = createWebAgent(
+      (frame) => {
+        frames.push(frame)
+        if (frame.type === "done") finish()
+      },
+      { baseUrl: "http://localhost:8787", fetchImpl }
+    )
+
+    expect(await agent.start(request)).toEqual({ status: "started" })
+    await done
+
+    expect(frames).toEqual([
+      { runId: "run-1", type: "delta", kind: "text", text: "partial" },
+      {
+        runId: "run-1",
+        type: "done",
+        error: "The response stream ended before Smithers finished the turn."
+      }
+    ])
+  })
+})

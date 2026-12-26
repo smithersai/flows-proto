@@ -105,3 +105,8 @@ describe("findNode", () => {
     }
   })
 })
+
+test("compares minor and patch versions numerically across digit boundaries", () => {
+  expect(compareVersions("22.100.0", "22.99.99")).toBeGreaterThan(0)
+  expect(compareVersions("22.19.10", "22.19.9")).toBeGreaterThan(0)
+})

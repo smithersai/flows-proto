@@ -147,3 +147,15 @@ describe("FileBoundary", () => {
     ).toBe("Failure")
   })
 })
+
+it("decodes a boundary that reads and removes the same file", () => {
+  const decoded = decode({
+    readSet: [{ path: "stale.js", digest: "a" }],
+    writeSet: ["out.js"],
+    removes: ["stale.js"],
+    boundaryMode: "hard"
+  })
+
+  expect(decoded._tag).toBe("Success")
+  if (decoded._tag === "Success") expect(decoded.success.removes).toEqual(["stale.js"])
+})

@@ -29,3 +29,28 @@ describe("TestingError", () => {
     expect(error.maxIterations).toBe(8)
   })
 })
+
+describe("TestingError.Code", () => {
+  it("lists each code once and includes constructor-defaulted codes", () => {
+    const literals = TestingError.Code.members.map((member) => member.literal)
+    const defaultedCodes = [
+      new TestingError.ConformanceViolation({ pin: "pin-1", message: "violated" }).code,
+      new TestingError.UnscriptedModelError({ request: { prompt: "hello" } }).code,
+      new TestingError.ReplayHarnessMismatchError({ expected: "a", actual: "b" }).code,
+      new TestingError.FixtureDivergenceError({ index: 0, field: "prompt", expected: "a", actual: "b" }).code,
+      new TestingError.ExactlyOnceUnsupportedError({ message: "unsupported" }).code,
+      new TestingError.CapabilityContractError({ capability: "journal", operation: "append" }).code
+    ]
+
+    expect(new Set(literals).size).toBe(literals.length)
+    expect(defaultedCodes).toEqual([
+      "conformance_violation",
+      "unscripted_model",
+      "REPLAY_HARNESS_MISMATCH",
+      "fixture_divergence",
+      "EXACTLY_ONCE_UNSUPPORTED",
+      "capability_contract_violation"
+    ])
+    expect(literals).toEqual(expect.arrayContaining(defaultedCodes))
+  })
+})
