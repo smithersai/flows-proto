@@ -85,3 +85,36 @@ describe("step-cache migrations", () => {
       expect(outcomes.every(Exit.isFailure)).toBe(true)
     }))
 })
+
+describe("step-cache recorded ledger", () => {
+  it.effect("preserves distinct recordings and rejects duplicate identities", () =>
+    Effect.gen(function*() {
+      const { duplicate, rows } = yield* migrated(Effect.gen(function*() {
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        yield* sql`INSERT INTO flows_step_cache_recorded (
+          key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
+        ) VALUES
+          ('shared', '{}', '{}', 0, 'run-a', 0),
+          ('shared', '{}', '{}', 0, 'run-a', 1),
+          ('shared', '{}', '{}', 0, 'run-b', 0)`
+        const duplicate = yield* Effect.exit(sql`INSERT INTO flows_step_cache_recorded (
+          key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
+        ) VALUES ('shared', '{}', '{}', 0, 'run-a', 0)`)
+        const rows = yield* sql<{
+          readonly recorded_run_id: string
+          readonly recorded_event_seq: number
+        }>`SELECT recorded_run_id, recorded_event_seq
+          FROM flows_step_cache_recorded
+          WHERE key_digest = 'shared'
+          ORDER BY recorded_run_id, recorded_event_seq`
+        return { duplicate, rows }
+      }))
+
+      expect(Exit.isFailure(duplicate)).toBe(true)
+      expect(rows).toEqual([
+        { recorded_run_id: "run-a", recorded_event_seq: 0 },
+        { recorded_run_id: "run-a", recorded_event_seq: 1 },
+        { recorded_run_id: "run-b", recorded_event_seq: 0 }
+      ])
+    }))
+})

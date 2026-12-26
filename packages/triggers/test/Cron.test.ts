@@ -22,3 +22,12 @@ describe("Cron", () => {
       ])
   })
 })
+
+describe("Cron.previousAtOrBefore", () => {
+  it("returns the scheduled instant within a matching second", async () => {
+    const cron = await Effect.runPromise(Cron.parse("0 * * * *", "UTC"))
+    expect(Cron.previousAtOrBefore(cron, new Date("2026-01-01T02:00:00.500Z"))).toEqual(
+      new Date("2026-01-01T02:00:00.000Z")
+    )
+  })
+})

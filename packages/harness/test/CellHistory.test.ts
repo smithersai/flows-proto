@@ -100,3 +100,22 @@ describe("CellHistory layers", () => {
     expect(cells).toEqual([])
   })
 })
+
+describe("CellHistory.make isolation", () => {
+  it("starts every history empty and numbers each from zero", async () => {
+    const first = await run(CellHistory.make)
+    await run(first.record("first turn"))
+    const second = await run(CellHistory.make)
+
+    expect(await run(second.cells())).toEqual([])
+
+    await run(second.record("second turn"))
+    await run(first.record("first turn again"))
+
+    expect(await run(first.cells())).toEqual([
+      { ordinal: 0, source: "first turn" },
+      { ordinal: 1, source: "first turn again" }
+    ])
+    expect(await run(second.cells())).toEqual([{ ordinal: 0, source: "second turn" }])
+  })
+})

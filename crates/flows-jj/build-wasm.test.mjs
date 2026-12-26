@@ -125,3 +125,8 @@ test("reproductionFailure names the canonical host and both sizes on drift", () 
   assert.match(failure, /committed 3 bytes, rebuilt 2 bytes/)
   assert.match(failure, new RegExp(canonicalHost))
 })
+
+test("reproductionFailure rejects same-size artifacts whose bytes differ", () => {
+  const failure = reproductionFailure(Buffer.from([0, 1, 2]), Buffer.from([0, 1, 3]))
+  assert.match(failure, /does not reproduce from source/)
+})

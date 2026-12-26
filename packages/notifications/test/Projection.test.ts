@@ -148,3 +148,42 @@ describe("Notification projection", () => {
     expect(states.at(-1)?.items).toEqual([])
   })
 })
+
+describe("Notification projection selective promotion", () => {
+  it("preserves survivors when promoted ids include duplicates and unknown ids", async () => {
+    const notifications = [notification("one"), notification("two"), notification("three")]
+    let expected = Projection.derive.initial
+    expected = NotificationState.admit(expected, notifications[0]!, 0).state
+    expected = NotificationState.admit(expected, notifications[2]!, 2).state
+
+    const states = await Effect.runPromise(
+      runJournal(
+        Effect.gen(function*() {
+          const journal = yield* Journal.Journal
+          yield* Effect.forEach(
+            notifications,
+            (value) =>
+              journal.emitDurableUnfenced(
+                input(NotificationEvent.AdmittedEventType, {
+                  notification: value,
+                  decision: "admitted"
+                })
+              ),
+            { discard: true }
+          )
+          yield* journal.emitDurableUnfenced(
+            input(NotificationEvent.PromotedEventType, {
+              boundary: "would-idle",
+              targetLineageId: "notification-projection/root",
+              ids: ["two", "missing", "two"]
+            })
+          )
+          yield* journal.flush
+          return yield* journal.project(Projection.derive, { runId }).pipe(Stream.take(5), Stream.runCollect)
+        })
+      )
+    )
+
+    expect(states.at(-1)?.items).toEqual(expected.items)
+  })
+})

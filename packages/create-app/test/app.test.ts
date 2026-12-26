@@ -106,3 +106,10 @@ describe("defineTools grant", () => {
     expect(tools.grant).toEqual([{ action: "net:post:*", resource: "https://example.com/*" }])
   })
 })
+
+describe("defineTools empty grant", () => {
+  it("preserves an explicitly empty capability envelope", () => {
+    const tools = defineTools([], { grant: [] })
+    expect(tools.grant).toEqual([])
+  })
+})

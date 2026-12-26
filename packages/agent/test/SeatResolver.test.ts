@@ -111,3 +111,13 @@ describe("SeatResolver service", () => {
     expect(provided).toBe(resolved)
   })
 })
+
+describe("SeatResolver.contextWindowTokensFor version separator", () => {
+  it("matches the dot in gpt-4.1 literally, so a dated gpt-4 id keeps the floor", () => {
+    expect(SeatResolver.contextWindowTokensFor("gpt-4.1")).toBe(1_000_000)
+    // An unescaped dot would match the `-` in `gpt-4-1106-preview` and report
+    // a million-token window for a model the catalogue does not list.
+    expect(SeatResolver.contextWindowTokensFor("gpt-4-1106-preview")).toBe(128_000)
+    expect(SeatResolver.contextWindowTokensFor(Seat.modelIdOf("openai:gpt-4-1106-preview"))).toBe(128_000)
+  })
+})

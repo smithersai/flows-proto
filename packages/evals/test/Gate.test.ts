@@ -102,3 +102,29 @@ describe("Gate", () => {
     expect(missing).toMatchObject({ _tag: "Inconclusive", reasons: [expect.stringContaining("missing run")] })
   })
 })
+
+describe("Gate audit precedence", () => {
+  it("returns all audit reasons before evaluating a failing threshold", async () => {
+    const verdict = await Effect.runPromise(
+      Gate.check({
+        ...report([{ case: "c", scorer: "s", stepKey: "k", kind: "score", score: 0.2, at: "t" }]),
+        run: {
+          ...report([{ case: "c", scorer: "s", stepKey: "k", kind: "score", score: 0.2, at: "t" }]).run,
+          cases: [{
+            case: "crashed",
+            error: new EvalError({ code: "executor", message: "target crashed" }),
+            observations: []
+          }]
+        },
+        missing: [{ side: "run" as const, case: "missing", scorer: "s", stepKey: "k" }]
+      }, { min: 0.5 })
+    )
+    expect(verdict).toEqual({
+      _tag: "Inconclusive",
+      reasons: [
+        "case 'crashed' failed: target crashed",
+        "missing run observation for missing/s/k"
+      ]
+    })
+  })
+})

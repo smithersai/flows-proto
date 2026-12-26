@@ -28,3 +28,17 @@ describe("GraphBuildError", () => {
     ])
   })
 })
+
+describe("GraphBuildError planned value site", () => {
+  it("keeps ambiguous path segments separate and carries the fix as the error message", () => {
+    const message = "A planned value cannot be computed on. Move the computation into a step."
+    const error = new GraphBuildError({
+      code: "planned_value_computed",
+      node: "counter/read",
+      path: ["totals.daily", "", "0"],
+      message
+    })
+    expect(error.path).toEqual(["totals.daily", "", "0"])
+    expect(error.message).toBe(message)
+  })
+})

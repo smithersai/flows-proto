@@ -77,3 +77,15 @@ describe("Names", () => {
     expect(Names.isValidSegment("review/read-pr")).toBe(false)
   })
 })
+
+describe("Names frontmatter normalization", () => {
+  it("trims surrounding whitespace before checking length and directory match", () => {
+    const name = "a".repeat(64)
+
+    expect(Names.deriveFromFrontmatter({
+      fields: { name: `  ${name}\n` },
+      dirBasename: name,
+      path: `/skills/${name}/SKILL.md`
+    })).toEqual({ name, warnings: [] })
+  })
+})

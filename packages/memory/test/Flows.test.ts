@@ -67,3 +67,14 @@ describe("Flows", () => {
     ])
   })
 })
+
+it("declares memory reads for recall and memory reads and writes for remember", () => {
+  expect(Flows.recall.effects).toMatchObject({
+    reads: ["memory/**"],
+    writes: []
+  })
+  expect(Flows.remember.effects).toMatchObject({
+    reads: ["memory/**"],
+    writes: ["memory/**"]
+  })
+})
