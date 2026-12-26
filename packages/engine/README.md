@@ -6,9 +6,9 @@ projections that expose them. It implements `FlowRuntime` — the port
 volatile in-memory implementation of it; `@smthrs/engine-store` supplies
 durable persistence over the same seam.
 
-```sh
-pnpm add @smthrs/engine @smthrs/flow
-```
+Use the packages from this checkout together. The examples below run in
+the engine workspace after installing dependencies at the repository root.
+The transport example also imports `@smthrs/plan` to build a flow body.
 
 ## Mental model
 
@@ -45,62 +45,59 @@ The root exports these namespaces, also available from matching
 | `FlowProxy`       | `toRpcGroup` / `ConvertRpcs` and `toHttpApiGroup` / `ConvertHttpApi` derive execute, discard, and resume transports from flows.                                                                                                                                                                 |
 | `FlowProxyServer` | `layerRpcHandlers`, `layerHttpApi`, and `RpcHandlers` implement the derived transports.                                                                                                                                                                                                         |
 
-## Reference implementation
+## Get the in-memory runtime
 
-The walkthrough below exercises the entire public API, namespace by
-namespace.
-
-### FlowEngine — the engine contract
+`FlowEngine.layerMemory` supplies the service declared by
+`@smthrs/flow`. Read the `FlowRuntime.FlowRuntime` tag inside the effect.
 
 ```ts
 import { FlowEngine } from "@smthrs/engine"
+import { FlowRuntime } from "@smthrs/flow"
 import { Effect } from "effect"
 
-// FlowEngine is the service the flow/action/deferred/clock/queue APIs
-// talk to. layerMemory is the in-memory implementation;
-// @smthrs/engine-store provides the durable one. makeUnsafe builds a
-// FlowEngine from an Encoded implementation (the persistence boundary).
 const program = Effect.gen(function*() {
-  const engine = yield* FlowEngine
-  // register, execute, poll, interrupt, interruptUnsafe, resume,
-  // actionExecute (ActionExecuteOptions), deferredResult,
-  // deferredDone, scheduleClock
+  const runtime = yield* FlowRuntime.FlowRuntime
+  return typeof runtime.execute
 }).pipe(Effect.provide(FlowEngine.layerMemory))
 
-// Per-execution state lives in FlowInstance (FlowInstance.initial builds
-// one). Compensable actions need a SnapshotBoundary
-// (SnapshotBoundaryOptions) in context. Registering a flow that executes
-// itself transitively fails with FlowCycleDetected.
+console.log(await Effect.runPromise(program)) // function
 ```
 
-### FlowProxy / FlowProxyServer — derived transports
+## Derive HTTP and RPC handlers
+
+This example defines a flow that returns a constant decision. Use the same
+flow list and prefix for the RPC group and its handlers.
 
 ```ts
 import { FlowProxy, FlowProxyServer } from "@smthrs/engine"
-import { Layer } from "effect"
-import { HttpApi } from "effect/unstable/http"
-import { RpcServer } from "effect/unstable/rpc"
+import { Flow } from "@smthrs/flow"
+import { Node } from "@smthrs/plan"
+import { Schema } from "effect"
+import { HttpApi } from "effect/unstable/httpapi"
 
-declare const Review: import("@smthrs/engine").Flow.Any
+const Review = Flow.make("Review", {
+  payload: { id: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+  body: () => Node.succeed("accepted")
+})
+const flows = [Review] as const
+const options = { prefix: "flows_" } as const
+const ReviewRpcs = FlowProxy.toRpcGroup(flows, options)
+const ReviewApi = HttpApi.make("api").add(FlowProxy.toHttpApiGroup("flows", flows))
+const RpcHandlers = FlowProxyServer.layerRpcHandlers(flows, options)
+const HttpHandlers = FlowProxyServer.layerHttpApi(ReviewApi, "flows", flows)
 
-// Each flow derives Execute / Discard / Resume endpoints
-// (ConvertRpcs / ConvertHttpApi describe the derived types).
-const ReviewRpcs = FlowProxy.toRpcGroup([Review], { prefix: "flows_" })
-const ReviewApi = HttpApi.make("api").add(
-  FlowProxy.toHttpApiGroup("flows", [Review])
-)
-
-// FlowProxyServer implements them against the running engine
-// (RpcHandlers names the handler set).
-const RpcLayer = RpcServer.layer(ReviewRpcs).pipe(
-  Layer.provide(FlowProxyServer.layerRpcHandlers([Review], { prefix: "flows_" }))
-)
-const HttpLayer = FlowProxyServer.layerHttpApi(ReviewApi, "flows", [Review])
+console.log([...ReviewRpcs.requests.keys()])
 ```
 
-Both server layers drive the served bodies, so both require what those bodies
-require: `Flow.Requirements` of every flow, on top of the schema services
-`Flow.RequirementsHandler` names. Serving a flow is executing it, and a
-forgotten `Action.toLayer` is a compile error on this side of the boundary
-too. The client side is unaffected — it encodes a payload and decodes a result,
-and requires no implementation at all.
+Expect `flows_Review`, `flows_ReviewDiscard` and `flows_ReviewResume`.
+Creating the handler layers does not start a server. See the
+[server tests](test/FlowProxyServer.test.ts) for how to supply an interpreter,
+the engine and any action implementations. The [proxy tests](test/FlowProxy.test.ts)
+show how a caller passes an execution ID with a payload.
+
+Both server layers require `Flow.Requirements` for each flow and the schema
+services in `Flow.RequirementsHandler`. TypeScript catches a missing
+`Action.toLayer` on the server. A client only encodes a payload and decodes
+a result.
