@@ -8,9 +8,20 @@ and inert until run". This package is that value made durable — and nothing
 more. It performs no I/O beyond the database and never executes anything;
 driving a plan is `@smthrs/engine-store`'s `PlanScheduler`.
 
+## Compile and record a plan
+
+After installing workspace dependencies with `pnpm install --frozen-lockfile`,
+save this example as `packages/plan/example.mts`. Run it from the repository
+root with `node packages/plan/example.mts` using Node.js 22.19 or later.
+
 ```ts
-import { Plan, PlanStore } from "@smthrs/plan"
-import * as Effect from "effect/Effect"
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
+import * as TestDatabase from "@smthrs/database/test/TestDatabase"
+import { Migrations, Plan, PlanStore } from "@smthrs/plan"
+import { Effect, Layer } from "effect"
+
+const database = Layer.provideMerge(Migrations.layer, TestDatabase.layer)
+const stores = Layer.provideMerge(PlanStore.layer, database)
 
 const recordPlan = Effect.gen(function*() {
   const plan = yield* Plan.compile({
@@ -45,21 +56,23 @@ const recordPlan = Effect.gen(function*() {
   })
 
   const store = yield* PlanStore.PlanStore
-  yield* store.record(plan, Date.now())
-  return plan
-})
+  const result = yield* store.record(plan, Date.now())
+  return [result._tag, plan.nodes.length] as const
+}).pipe(Effect.provide(stores), Effect.provide(NodeCrypto.layer))
+
+console.log(await Effect.runPromise(recordPlan))
 ```
 
-`recordPlan` describes the work. Running it requires the Effect `Crypto`
-service and a migrated `PlanStore`. The [store tests](test/PlanStore.test.ts)
-show how to supply both with an in-memory database. The resulting plan
-contains two nodes. The second depends on the output of `read-pr`.
+This prints `["Recorded", 2]` using a fresh in-memory database. Node's
+`Crypto` service supplies key generation. The migrations create the tables
+before the store records the two nodes. The second depends on the output of
+`read-pr`. Neither step runs.
 
-After installing workspace dependencies, run the following command from
-the repository root to check compilation and persistence.
+The [store tests](test/PlanStore.test.ts) also cover recording the same plan
+twice and handling conflicting writes. Run the package suite from the root.
 
 ```sh
-pnpm --dir packages/plan exec vitest run test/PlanStore.test.ts --coverage.enabled=false
+pnpm --dir packages/plan exec vitest run
 ```
 
 ## What is in here
