@@ -1,5 +1,5 @@
 import { type Dirent, readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
@@ -21,7 +21,7 @@ const CONSOLE_CALL = /console\.(?:log|info|warn|error|debug|trace)\s*\(/
  * no longer reads. Editing the worked example moves this number, which is the
  * same deliberateness the contract's own digest and token ceiling ask for.
  */
-const TEACHING = "harness/src/internal/cellPrompt.ts"
+const TEACHING = join(PACKAGES_DIR, "harness", "src", "internal", "cellPrompt.ts")
 
 /** How many `console.*` lines the teaching text is expected to spell. */
 const TEACHING_LINES = 2
@@ -61,12 +61,12 @@ describe("console guard", () => {
     const offenders: string[] = []
     for (const root of packageSourceRoots()) {
       for (const file of sourceFiles(root)) {
-        const relative = file.slice(PACKAGES_DIR.length)
-        if (relative === TEACHING) continue
+        if (file === TEACHING) continue
         const source = readFileSync(file, "utf8")
         if (!CONSOLE_CALL.test(source)) continue
+        const path = relative(PACKAGES_DIR, file)
         for (const [index, line] of source.split("\n").entries()) {
-          if (CONSOLE_CALL.test(line)) offenders.push(`${relative}:${index + 1}: ${line.trim()}`)
+          if (CONSOLE_CALL.test(line)) offenders.push(`${path}:${index + 1}: ${line.trim()}`)
         }
       }
     }
@@ -74,13 +74,13 @@ describe("console guard", () => {
   })
 
   it("holds the teaching file to the console lines its worked example spells", () => {
-    const source = readFileSync(join(PACKAGES_DIR, TEACHING), "utf8")
+    const source = readFileSync(TEACHING, "utf8")
     const matched = source.split("\n").filter((line) => CONSOLE_CALL.test(line))
     expect(matched).toHaveLength(TEACHING_LINES)
   })
 
-  it("scans a non-empty set of package sources", () => {
+  it("includes the teaching file in the package source scan", () => {
     const scanned = packageSourceRoots().flatMap((root) => Array.from(sourceFiles(root)))
-    expect(scanned.length).toBeGreaterThan(0)
+    expect(scanned).toContain(TEACHING)
   })
 })
