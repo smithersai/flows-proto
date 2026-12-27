@@ -15,6 +15,22 @@ smthrs graph //packages/... --mermaid
 `install` executes the `smthrs` package's Install Flow with the pnpm layer.
 `build`, `test`, `lint`, `query`, and `graph` evaluate and print plans only.
 
+## Build stamps
+
+The executor expands stamp tokens in command arguments just before launch.
+It inserts each value literally. Dollar signs and text that looks like a
+second stamp inside a value pass through unchanged.
+
+## Agent verdicts
+
+A cached verdict covers the rendered prompt, including file contents and
+the candidate write-set. A change to those inputs starts a new session.
+Overlapping diff declarations include each distinct base. The file list
+still includes each path once.
+
+Set `SMTHRS_AGENT_TIMEOUT_MS` to an integer from 1 to 2147483647 to
+override the default session timeout in milliseconds.
+
 ## Cache directory
 
 Every command takes `--cache-dir`, a workspace-relative directory holding the
@@ -53,7 +69,8 @@ Endpoints must use HTTPS and `tokenEnv` defaults to `SMITHERS_CACHE_TOKEN`.
 `SMITHERS_CACHE_URL` overrides the declared endpoint. Token values are read only
 from the named environment variable and are removed before target tools spawn.
 
-The CLI reads through HTTP `/ac`: local hits avoid the network, remote hits
-hydrate local JSON, and puts publish to both tiers. A remote failure warns once
-and disables the remote for the rest of the process; `409` conflicts warn but
-do not fail the run.
+The CLI reads through HTTP `/ac`. Local hits avoid the network and remote
+hits populate the local cache. Publications above 1 MiB stay local. The next
+eligible entry still uses the remote. A remote failure warns once and disables
+the remote for the rest of the process. A `409` conflict produces a warning
+and the run continues.

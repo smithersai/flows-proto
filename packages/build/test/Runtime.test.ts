@@ -58,6 +58,21 @@ describe("Runtime.satisfies", () => {
     expect(Runtime.satisfies("v24.9.0", "24.9.0")).toBe(true)
   })
 
+  it("keeps opposite comparator pairs complementary across numeric versions", () => {
+    const bounds = ["0", "1.3", "22.19.0", "24.9.0"]
+    const versions = ["0", "1.3.0", "1.3.1", "22.18.9", "22.19.0", "24.9.0", "25"]
+    for (const bound of bounds) {
+      for (const version of versions) {
+        expect(Runtime.satisfies(`>=${bound}`, version)).toBe(
+          !Runtime.satisfies(`<${bound}`, version)
+        )
+        expect(Runtime.satisfies(`>${bound}`, version)).toBe(
+          !Runtime.satisfies(`<=${bound}`, version)
+        )
+      }
+    }
+  })
+
   it("reports an unsupported requirement rather than passing it", () => {
     expect(Runtime.satisfies("^24.0.0", "24.9.0")).toBe("unsupported_requirement")
     expect(Runtime.satisfies("~24.9", "24.9.0")).toBe("unsupported_requirement")

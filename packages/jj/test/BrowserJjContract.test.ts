@@ -108,6 +108,21 @@ describe.skipIf(wasmBytes === undefined)("BrowserJj over flows_jj.wasm", () => {
       yield* (jj.workspaceForget("lane"))
     }), { timeout })
 
+  it.effect("pins a workspace at the requested snapshot without changing the parent", () =>
+    Effect.gen(function*() {
+      write("pinned.txt", "first state\n")
+      const { changeId: first } = yield* (jj.snapshot("first state"))
+
+      write("pinned.txt", "second state\n")
+      yield* (jj.snapshot("second state"))
+
+      yield* (jj.workspaceAdd("pinned-lane", "/pinned-lane", first))
+      expect(fsModule.readFileSync(join(host, "pinned-lane", "pinned.txt"), "utf8")).toBe("first state\n")
+      expect(read("pinned.txt")).toBe("second state\n")
+
+      yield* (jj.workspaceForget("pinned-lane"))
+    }), { timeout })
+
   it.effect("classifies an unknown revision as invalid_ref", () =>
     Effect.gen(function*() {
       const error = yield* (Effect.flip(jj.restore("nosuchchangeid")))

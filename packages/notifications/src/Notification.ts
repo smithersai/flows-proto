@@ -60,8 +60,8 @@ export const HumanFollowup = Schema.TaggedStruct("human-followup", {
 })
 
 /**
- * A machine-originated event. Consecutive events sharing a coalescing key
- * collapse to the most recent payload while pending.
+ * A machine-originated event. Pending events sharing a target lineage and
+ * coalescing key collapse to the most recent payload.
  *
  * @category models
  * @since 0.1.0

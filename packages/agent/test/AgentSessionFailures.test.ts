@@ -24,6 +24,7 @@ import { ControlRuntime } from "@smthrs/control/ControlRuntime"
 import type { RunStatus } from "@smthrs/control/ControlSchema"
 import { FlowEngine } from "@smthrs/engine"
 import { FlowRuntime } from "@smthrs/flow"
+import * as AgentEvent from "@smthrs/harness/AgentEvent"
 import * as Cell from "@smthrs/harness/Cell"
 import type * as FlowBinding from "@smthrs/harness/FlowBinding"
 import { Journal, JournalEvent } from "@smthrs/journal"
@@ -799,5 +800,64 @@ describe("the agent flow the executor registers", () => {
     expect(flow.body({ runId: "run-b", planId: "plan-b" })).toEqual(
       flow.body({ runId: "run-a", planId: "plan-a" })
     )
+  })
+})
+
+describe("ask decoding and trail delivery", () => {
+  it("registers only decodable questions and gives null options the same identity as absence", async () => {
+    const requests: Array<string> = []
+    const result = await launched(recorder(), {
+      agent: Agent.makeNoop({
+        run: (options) =>
+          Stream.unwrap(
+            Effect.gen(function*() {
+              for (const input of [{}, null, { question: 42 }, { question: "Q" }, { question: "Q", options: null }]) {
+                yield* options.authorize!(new Cell.Call({ ...askCall, input }))
+              }
+              return Stream.empty
+            })
+          )
+      }),
+      runtime: {
+        registerApproval: (target) =>
+          Effect.sync(() => {
+            requests.push(target.requestId)
+            return { tokenId: target.requestId, target, resolved: true }
+          })
+      }
+    })
+    expect(result.status).toBe("completed")
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toBe(requests[1])
+  })
+
+  it.each(["rejected", "interrupted"])("saves later events after a %s trail write", async (mode) => {
+    const firstWrite = Deferred.makeUnsafe<void>()
+    const writes: Array<string> = []
+    const result = await launched(recorder(), {
+      agent: Agent.makeNoop({
+        run: () =>
+          Stream.fromIterable(
+            ["a", "b", "c"].map((text) =>
+              new AgentEvent.CellPrinted({ eventType: "flows.harness.cell-printed.v1", cell: "one", text })
+            )
+          ).pipe(Stream.concat(Stream.fromEffectDrain(
+            mode === "interrupted" ? Deferred.await(firstWrite) : Effect.void
+          )))
+      }),
+      journal: {
+        emitLossy: (event) =>
+          Effect.suspend(() => {
+            writes.push((event.payload as { text: string }).text)
+            if (writes.length > 1) return Effect.succeed(accepted)
+            Deferred.doneUnsafe(firstWrite, Effect.void)
+            return mode === "interrupted"
+              ? Effect.never
+              : Effect.fail(new Journal.JournalError({ code: "queue_overflow", message: "busy" }))
+          })
+      }
+    })
+    expect(result.status).toBe("completed")
+    expect(writes).toEqual(["a", "b", "c"])
   })
 })

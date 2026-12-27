@@ -8,13 +8,20 @@ import type { Report as RegressionReport } from "./Regression.ts"
 
 const compareText = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical)
+const canonical = (value: unknown, ancestors: ReadonlyArray<object> = []): unknown => {
+  if (typeof value === "bigint") return { $bigint: value.toString() }
   if (value !== null && typeof value === "object") {
+    if (value instanceof Date) return value.toJSON()
+    if (ancestors.includes(value)) return { $circular: true }
+    const path = [...ancestors, value]
+    const visit = (entry: unknown): unknown => canonical(entry, path)
+    if (Array.isArray(value)) return value.map(visit)
+    if (value instanceof Map) return { $map: Array.from(value, ([key, entry]) => [visit(key), visit(entry)]) }
+    if (value instanceof Set) return { $set: Array.from(value, visit) }
     return Object.fromEntries(
       Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => compareText(a, b)).map((
         [key, entry]
-      ) => [key, canonical(entry)])
+      ) => [key, visit(entry)])
     )
   }
   return typeof value === "number" && Object.is(value, -0) ? 0 : value
@@ -22,6 +29,9 @@ const canonical = (value: unknown): unknown => {
 
 /**
  * Serializes a regression report as stable, sorted-key JSON.
+ *
+ * Dates become ISO strings. Bigints, maps, sets, and circular references are
+ * marked with `$bigint`, `$map`, `$set`, and `$circular` objects.
  *
  * @category serialization
  * @since 0.1.0
@@ -57,6 +67,14 @@ export const markdown = (report: RegressionReport): string => {
     `- Inconclusive observations: ${report.inconclusive.length}`,
     ""
   ]
+  const failures = report.run.cases.flatMap((result) =>
+    result.error === undefined ? [] : [{ case: result.case, message: result.error.message }]
+  )
+  if (failures.length > 0) {
+    lines.push("## Target failures", "", "| Case | Error |", "| --- | --- |")
+    for (const item of failures) lines.push(`| ${cell(item.case)} | ${cell(item.message)} |`)
+    lines.push("")
+  }
   if (report.regressions.length > 0) {
     lines.push(
       "## Regressions",

@@ -182,7 +182,7 @@ A step key is `key1_` followed by a lowercase SHA-256 digest. It is computed in 
 
 ### Canonical serialization
 
-Decoding through `Canonical` produces RFC 8785 JSON. The wrapped `canonicalize` library sorts object keys, preserves array order, uses deterministic number formatting, and rejects inputs that cannot produce valid canonical JSON. The wrapper additionally rejects lone Unicode surrogates. `Key` hashes that canonical document through Effect Crypto.
+Decoding through `Canonical` produces RFC 8785 JSON. The package’s own serializer sorts object keys by UTF-16 code unit, preserves array order and uses ECMAScript number formatting. The schema rejects sparse arrays and lone Unicode surrogates. `Key` hashes that canonical document through Effect Crypto.
 
 ### Cache keys
 

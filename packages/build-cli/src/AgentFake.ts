@@ -60,7 +60,12 @@ export const sessionTimeoutFromEnvironment = (
       `${timeoutEnvironmentVariable} must be a positive integer of milliseconds: ${JSON.stringify(declared)}`
     )
   }
-  return Number(declared)
+  const milliseconds = Number(declared)
+  // Node clamps larger delays to one millisecond.
+  if (milliseconds > 2_147_483_647) {
+    throw new Error(`${timeoutEnvironmentVariable} must be at most 2147483647 milliseconds`)
+  }
+  return milliseconds
 }
 
 /**

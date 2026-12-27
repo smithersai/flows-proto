@@ -61,6 +61,10 @@ export const targetDir = (env, workspaceRoot) =>
     ? resolve(workspaceRoot, env.CARGO_TARGET_DIR)
     : join(workspaceRoot, "target")
 
+/** Cargo resolves a relative registry home against its invocation directory. */
+export const cargoHome = (env, home, workspaceRoot) =>
+  env.CARGO_HOME ? resolve(workspaceRoot, env.CARGO_HOME) : join(home, ".cargo")
+
 /** The `commit-hash` line of `rustc -vV`, the token std paths are keyed on. */
 export const rustcCommitHash = (verboseVersion) => {
   const match = verboseVersion.match(/^commit-hash: ([0-9a-f]+)$/m)
@@ -128,18 +132,13 @@ export const remapFlags = ({ cargoHome, commitHash, sysroot, workspaceRoot }) =>
 ]
 
 /**
- * The child cargo environment, authored rather than inherited.
- *
- * `RUSTFLAGS` is set from the remap flags alone: an ambient value would bake
- * extra codegen into the artifact. `CARGO_ENCODED_RUSTFLAGS` is deleted
- * because cargo prefers it over `RUSTFLAGS` entirely — an ambient value
- * would silently drop the remap flags and embed machine paths. The
- * byte-compare would catch the damage one step later on CI, but a build on
- * the canonical host must produce the canonical bytes on the first try.
+ * Cargo splits RUSTFLAGS on whitespace. Its encoded form keeps paths with
+ * spaces inside one argument. Override both sources of ambient compiler
+ * flags to make the build independent of the caller's settings.
  */
 export const buildEnvironment = (env, flags) => {
-  const environment = { ...env, RUSTFLAGS: flags.join(" ") }
-  delete environment.CARGO_ENCODED_RUSTFLAGS
+  const environment = { ...env, CARGO_ENCODED_RUSTFLAGS: flags.join("\x1f") }
+  delete environment.RUSTFLAGS
   return environment
 }
 
@@ -189,7 +188,7 @@ if (isMain) {
   }
 
   const flags = remapFlags({
-    cargoHome: process.env.CARGO_HOME ?? join(homedir(), ".cargo"),
+    cargoHome: cargoHome(process.env, homedir(), repoRoot),
     commitHash: rustcCommitHash(verboseVersion),
     sysroot: rustc(["--print", "sysroot"]).trim(),
     workspaceRoot: repoRoot
@@ -201,7 +200,7 @@ if (isMain) {
     ["build", "--locked", "--release", "--target", "wasm32-wasip1", "--package", "flows-jj"],
     {
       cwd: repoRoot,
-      // RUSTFLAGS applies to wasm32-wasip1 units only (cargo exempts host
+      // The remapping applies to wasm32-wasip1 units only (cargo exempts host
       // units when --target is passed), so proc macros build untouched.
       env: environment,
       stdio: "inherit"

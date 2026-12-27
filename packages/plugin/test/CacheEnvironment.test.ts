@@ -75,6 +75,23 @@ describe("the kernel declares the cache environment (issue #88)", () => {
     })
   })
 
+  it("uses only included, resolved plugin names in cache identity", async () => {
+    const kernel = await run(Kernel.make(
+      [
+        Plugin.make({ name: "post-plugin", enforce: "post" }),
+        Plugin.make({ name: "excluded-plugin", apply: () => false }),
+        Plugin.make({ name: "pre-plugin", enforce: "pre" })
+      ],
+      {},
+      { cacheEnvironment: { layers: [], capabilities: {} } }
+    ))
+    const environment = await run(Action.CurrentCacheEnvironment.pipe(Effect.provide(kernel.layer)))
+    expect(environment).toEqual({
+      layers: ["pre-plugin", "post-plugin"],
+      capabilities: {}
+    })
+  })
+
   it("uses plugin identities when the additional layer list is empty", async () => {
     const kernel = await run(Kernel.make(
       [Plugin.make({ name: "flows-plugin-model-sonnet" })],

@@ -608,11 +608,8 @@ export const bindings: ReadonlyArray<Binding.Binding> = [
 /**
  * The batch runner the evaluation runner scores through.
  *
- * `Runner.run` declares this service in its requirements, so a suite has to
- * supply one even when its scorers are pure and blocking. This one executes
- * each job in process and validates the result with the scorers package's own
- * `Scorer.validate`, which is what the store-backed `RunnerLive` does minus the
- * store: nothing here writes a score anywhere, because a committed baseline is
+ * The suite supplies its own batch runner to execute each job in process
+ * and validate the result with `Scorer.validate`. The committed baseline is
  * where this suite's scores live.
  *
  * @category services

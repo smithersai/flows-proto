@@ -239,6 +239,48 @@ describe("Runner", () => {
     })
   })
 
+  it("scores inline without a Runner service", async () => {
+    const suite = await Effect.runPromise(
+      Suite.make({ name: "inline", concurrency: 1, bindings: [binding], cases: [{ name: "one", input: 1 }] })
+    )
+    const executor = CaseExecutor.make((suiteCase) =>
+      Effect.succeed({ output: suiteCase.input, stepKey: "step", latencyMs: 0, target })
+    )
+    const result = await Effect.runPromise(
+      Runner.run(suite, runOptions).pipe(Effect.provide(Layer.succeed(CaseExecutor.CaseExecutor)(executor)))
+    )
+    expect(result.observations[0]).toMatchObject({ kind: "score", score: 1 })
+  })
+
+  it("forwards an explicit null expectation ahead of binding ground truth", async () => {
+    const seen: Array<Scorer.Input> = []
+    const inspecting = Scorer.make({
+      id: "packages/evals/test/Runner/null-expected",
+      version: "1",
+      name: "null-expected",
+      score: (input) =>
+        Effect.sync(() => {
+          seen.push(input)
+          return { score: 1 }
+        })
+    })
+    const suite = await Effect.runPromise(
+      Suite.fromJsonLines("{\"name\":\"none\",\"input\":1,\"expected\":null}", {
+        name: "null-expected",
+        concurrency: 1,
+        bindings: [
+          Binding.make({ scorer: inspecting, appliesTo: target, groundTruth: "x" }),
+          Binding.make({ scorer: inspecting, appliesTo: target })
+        ]
+      })
+    )
+    const executor = CaseExecutor.make(() => Effect.succeed({ output: null, stepKey: "step", latencyMs: 0, target }))
+    await Effect.runPromise(
+      Runner.run(suite, runOptions).pipe(Effect.provide(Layer.succeed(CaseExecutor.CaseExecutor)(executor)))
+    )
+    expect(seen.map((input) => input.groundTruth)).toEqual([null, null])
+  })
+
   it("requires deterministic run identity and a canonical UTC timestamp", async () => {
     const suite = await Effect.runPromise(
       Suite.make({ name: "identity", concurrency: 1, cases: [{ name: "one", input: 1 }] })

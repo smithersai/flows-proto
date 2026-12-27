@@ -138,6 +138,16 @@ describe("lookups", () => {
       expect(errorOf(exit).code).toBe("persistence_failed")
     }))
 
+  it.effect("reports a decode failure for a bodyless 204 lookup", () =>
+    Effect.gen(function*() {
+      const tier = tierOf(() => new Response(null, { status: 204 }))
+      const exit = yield* (
+        Effect.flatMap(tier.store, (store) => store.get(entry.keyDigest)).pipe(Effect.exit)
+      )
+      // The HTTP client decodes an empty body to null. Only a 404 denotes a miss.
+      expect(errorOf(exit).code).toBe("decode_failed")
+    }))
+
   it.effect("fails on a body that is not JSON", () =>
     Effect.gen(function*() {
       const tier = tierOf(() => new Response("not json", { status: 200 }))

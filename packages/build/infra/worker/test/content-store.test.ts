@@ -59,4 +59,51 @@ describe("R2 content store", () => {
     expect(puts[1]?.onlyIf).toBeUndefined()
     expect(Array.from(puts[1]?.sha256 as Uint8Array)).toEqual(Array.from(new Uint8Array(digestBytes(digest))))
   })
+
+  it.each([1, 2, 3, null])("handles a conditional miss with visibility on attempt %s", async (visibleAt) => {
+    const digest = digestOf("artifact")
+    const verified = object(digest, { checksum: digestBytes(digest) })
+    const calls: Array<string> = []
+    let heads = 0
+    const bucket = {
+      put: async (key: string, _body: unknown, options: R2PutOptions) => {
+        expect(key).toBe(digest)
+        expect((options.onlyIf as Headers).get("if-none-match")).toBe("*")
+        calls.push("put")
+        return null
+      },
+      head: async (key: string) => {
+        expect(key).toBe(digest)
+        calls.push("head")
+        heads += 1
+        return heads === visibleAt ? verified : null
+      }
+    } as unknown as R2Bucket
+
+    const bytes = Uint8Array.from(new TextEncoder().encode("artifact"))
+    const result = makeContentStore(bucket).put(digest, bytes)
+    if (visibleAt === null) {
+      await expect(result).rejects.toThrow(/conditional publication lost its object repeatedly/)
+    } else {
+      await expect(result).resolves.toBe("present")
+    }
+    expect(calls).toEqual(Array.from({ length: visibleAt ?? 3 }, () => ["put", "head"]).flat())
+  })
+
+  it("streams a checksum-verified object body unchanged", async () => {
+    const digest = digestOf("artifact")
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("arti"))
+        controller.enqueue(new TextEncoder().encode("fact"))
+        controller.close()
+      }
+    })
+    const verified = object(digest, { checksum: digestBytes(digest), body })
+    const bucket = { get: async () => verified } as unknown as R2Bucket
+
+    const result = await makeContentStore(bucket).get(digest)
+    expect(result?.body).toBe(body)
+    await expect(new Response(result?.body).text()).resolves.toBe("artifact")
+  })
 })

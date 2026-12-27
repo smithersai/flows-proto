@@ -222,6 +222,28 @@ describe("render", () => {
     expect(render(attrsOf(goldenAttrs))).toBe(golden)
   })
 
+  it("installs native prerequisites only where requested and exposes pnpm.exe on Windows", () => {
+    const jobs = goldenAttrs.jobs.map((job) =>
+      job.id === "test"
+        ? {
+          ...job,
+          toolchain: CiToolchain.Needs({ runtimes: [node], ripgrep: "15.1.0", foundry: "v1.5.1", buildx: true })
+        }
+        : job.id === "browser"
+        ? { ...job, runsOn: "windows-latest" }
+        : job
+    )
+    const workflow = render(attrsOf({ ...goldenAttrs, jobs }))
+    const [linux, windows, rust] = parseWorkflow(workflow).jobs
+    expect(workflow).toContain("tool_versions: ripgrep 15.1.0")
+    expect(workflow).toContain("version: v1.5.1")
+    expect(linux!.steps.some((step) => step.uses === "docker/setup-buildx-action@v3")).toBe(true)
+    expect(windows!.steps.some((step) => step.run?.includes("pnpm.exe"))).toBe(true)
+    expect(workflow.match(/standalone: "true"/g)).toHaveLength(1)
+    expect(workflow.match(/tool_versions: ripgrep/g)).toHaveLength(1)
+    expect(rust!.steps.some((step) => step.run?.includes("pnpm.exe"))).toBe(false)
+  })
+
   it("renders output the workflow reader can read back", () => {
     const workflow = parseWorkflow(golden)
     expect(workflow.jobs.map((job) => job.id)).toEqual(["test", "browser", "rust"])
@@ -582,7 +604,9 @@ describe("render", () => {
     expect(rendered).toContain("          if [ ! -x /usr/bin/google-chrome ]; then\n")
     expect(rendered).toContain("          /usr/bin/google-chrome --version\n")
     expect(rendered).toContain("          mkdir -p \"$RUNNER_TEMP/e2e-artifacts\"\n")
-    expect(rendered).toContain("          cp -R -- '/tmp/shot-'*'.png' \"$RUNNER_TEMP/e2e-artifacts\"\n")
+    expect(rendered).toContain(`          for file in '/tmp/shot-'*'.png'; do
+            if [ -e "$file" ]; then cp -R -- "$file" "$RUNNER_TEMP/e2e-artifacts"; fi
+          done`)
     expect(rendered).toContain("          cp -R -- 'apps/reports' \"$RUNNER_TEMP/e2e-artifacts/reports\"\n")
     expect(rendered).not.toContain("2>/dev/null || true")
     expect(rendered).toContain("          if-no-files-found: ignore\n")

@@ -90,6 +90,20 @@ describe("RunStore", () => {
       })
     }))
 
+  it.effect("rejects durable rows with only one member of the lineage pair", () =>
+    Effect.gen(function*() {
+      const failures = yield* migrated(Effect.gen(function*() {
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const store = yield* RunStore
+        yield* store.create("id-only", "{}")
+        yield* store.create("round-only", "{}")
+        yield* sql`UPDATE flows_runs SET lineage_id = 'lineage' WHERE run_id = 'id-only'`
+        yield* sql`UPDATE flows_runs SET round_ordinal = 0 WHERE run_id = 'round-only'`
+        return yield* Effect.forEach(["id-only", "round-only"], (id) => Effect.flip(store.get(id)))
+      }))
+      expect(failures.map((error) => error.code)).toEqual(["decode_failed", "decode_failed"])
+    }))
+
   it.effect("returns typed errors for invalid, duplicate, missing, and corrupt runs", () =>
     Effect.gen(function*() {
       const codes = yield* migrated(Effect.gen(function*() {

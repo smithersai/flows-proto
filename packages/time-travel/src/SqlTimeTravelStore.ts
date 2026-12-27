@@ -662,6 +662,10 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
                    event_type, payload_json, meta_json
             FROM flows_journal_events
             WHERE run_id = ${parentRunId} AND seq <= ${frame.seq}
+              AND (
+                json_extract(meta_json, '$.lineageId') IS NULL
+                OR json_extract(meta_json, '$.lineageId') = ${frame.lineageId}
+              )
           `
               /**
                * THE ATTEMPTS ARE FILTERED TO THE FRAME.
@@ -704,7 +708,7 @@ export const make: Effect.Effect<TimeTravelStore.Service, never, DurableWriter |
             INSERT INTO flows_time_travel_snapshots (run_id, lineage_id, seq, change_id, plan_digest)
             SELECT ${runId}, lineage_id, seq, change_id, plan_digest
             FROM flows_time_travel_snapshots
-            WHERE run_id = ${parentRunId} AND seq <= ${frame.seq}
+            WHERE run_id = ${parentRunId} AND seq <= ${frame.seq} AND lineage_id = ${frame.lineageId}
           `
               yield* sql`
             INSERT INTO flows_time_travel_edges

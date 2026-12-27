@@ -80,6 +80,14 @@ describe("Divergence", () => {
     })
   })
 
+  it("treats equal value objects with different key insertion order as equal", () => {
+    const expected = [{ ...entries[0]!, value: { outer: { a: 1, b: 2 }, idempotencyKey: "read-1" } }]
+    const actual = [{ ...entries[0]!, value: { idempotencyKey: "read-1", outer: { b: 2, a: 1 } } }]
+    expect(firstDivergence(expected, actual)).toEqual(Option.none())
+    const changed = [{ ...actual[0]!, value: { ...actual[0]!.value, outer: { b: 3, a: 1 } } }]
+    expect(Option.getOrThrow(firstDivergence(expected, changed)).field).toBe("value")
+  })
+
   it("returns none for equal journals and fails assertions with the typed divergence", async () => {
     expect(firstDivergence(entries, [...entries])).toEqual(Option.none())
     const result = await exit(assertNoDivergence(entries, [{ ...entries[0]!, kind: "other" }, ...entries.slice(1)]))

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // `smthrs-routes`: regenerate routes.gen.ts and routes.ui.gen.ts at an app
-// root. `--check` writes nothing and exits 1 on drift, which is the form
-// `smthrs '//:routes'` runs.
+// root. `--check` writes nothing and exits 1 on drift.
 //
-// Runs under Node's built-in type stripping: every module it reaches is
-// erasable syntax only.
-import { defaultDirs } from "../src/app.ts"
-import { writeRoutes } from "../src/router.ts"
+// Node cannot strip TypeScript under node_modules. Keep workspace links
+// running from source so a local edit never needs a rebuild.
+const installed = import.meta.url.includes("/node_modules/")
+const { defaultDirs } = await import(installed ? "../dist/esm/app.js" : "../src/app.ts")
+const { writeRoutes } = await import(installed ? "../dist/esm/router.js" : "../src/router.ts")
 
 const argv = process.argv.slice(2)
 

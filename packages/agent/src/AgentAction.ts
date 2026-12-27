@@ -44,7 +44,7 @@
  * @since 0.1.0
  */
 import type * as Capability from "@smthrs/capability/Capability"
-import { Action, type Flow, FlowRuntime } from "@smthrs/flow"
+import { Action, type Flow, FlowRuntime, StepIdentity } from "@smthrs/flow"
 import type * as AgentEvent from "@smthrs/harness/AgentEvent"
 import type * as CellCalls from "@smthrs/harness/CellCalls"
 import type * as FlowBinding from "@smthrs/harness/FlowBinding"
@@ -96,6 +96,8 @@ export interface Host {
   readonly system?: ReadonlyArray<string> | undefined
   readonly capabilityEnvelope?: ReadonlyArray<Capability.CapabilityPattern> | undefined
   readonly maxFrames?: number | undefined
+  /** Set to zero for answers that need not change the workspace. */
+  readonly unmovedCap?: number | undefined
 }
 
 /**
@@ -195,6 +197,8 @@ export interface Options<
   readonly corrections?: number | undefined
   readonly modelParams?: ModelRequest.GenerationParams | undefined
   readonly maxFrames?: number | undefined
+  /** Set to zero for answers that need not change the workspace. */
+  readonly unmovedCap?: number | undefined
 }
 
 /**
@@ -313,6 +317,13 @@ export const make = <
       const seats = yield* SeatResolver
       const agent = yield* Agent
       const instance = yield* FlowRuntime.FlowInstance
+      // The interpreter assigns a stable address to each call, even to two
+      // parallel calls with identical payloads. A direct single-step flow has
+      // no sibling calls, so retain its existing journal keys.
+      const site = Option.getOrUndefined(yield* Effect.serviceOption(StepIdentity.DispatchSite))
+      const scope = site === "root.flow" || site === undefined
+        ? `${instance.executionId}/${tag}`
+        : JSON.stringify([instance.executionId, tag, site])
       // Resolved once, before the first attempt, and asked nothing further. A
       // composition either equips its steps with somewhere to send events as
       // they happen or it does not, and the absence is the buffered behavior
@@ -350,7 +361,7 @@ export const make = <
         Effect.gen(function*() {
           const events: Array<AgentEvent.AgentEvent> = []
           yield* agent.run({
-            session: `${instance.executionId}/${tag}#${correction}`,
+            session: `${scope}#${correction}`,
             seat,
             prompt,
             system,
@@ -362,7 +373,8 @@ export const make = <
             modelParams: options.modelParams,
             capabilityEnvelope: host.capabilityEnvelope,
             limits: host.limits,
-            maxFrames: options.maxFrames ?? host.maxFrames
+            maxFrames: options.maxFrames ?? host.maxFrames,
+            unmovedCap: options.unmovedCap ?? host.unmovedCap
           }).pipe(
             // The buffer is what the decode reads, so it is filled first and
             // the sink is handed the event afterwards: a sink that fails to

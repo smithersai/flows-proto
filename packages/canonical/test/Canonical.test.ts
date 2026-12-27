@@ -444,6 +444,25 @@ describe("unsupported value boundaries", () => {
     expect(failure({ kept: true, omitted: () => undefined })).toEqual(expect.objectContaining({ _tag: "SchemaError" }))
   })
 
+  it("rejects a single missing array slot instead of emitting an empty array", () => {
+    expect(failure(new Array<unknown>(1))._tag).toBe("SchemaError")
+  })
+
+  it("keeps positions when toJSON returns undefined", () => {
+    const absent = { toJSON: () => undefined }
+    expect(serialize([absent])).toBe("[null]")
+    expect(serialize([1, absent, 2])).toBe("[1,null,2]")
+  })
+
+  it("applies the array function omission rule between ordinary values", () => {
+    expect(serialize([1, () => undefined, 2])).toBe("[1,2]")
+  })
+
+  it.each(["", "{"])("reports malformed stored JSON %j through the schema", (text) => {
+    const result = Effect.runSync(Effect.flip(Schema.encodeUnknownEffect(Canonical)(text)))
+    expect(result._tag).toBe("SchemaError")
+  })
+
   it("omits a function-valued array element", () => {
     expect(serialize([() => undefined])).toBe("[]")
   })

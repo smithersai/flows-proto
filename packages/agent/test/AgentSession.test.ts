@@ -169,7 +169,8 @@ const frameZero = `await ctx.call("project/check", { command: "npm test" })
 const saved = await ctx.call("note/save", { text: "frame zero note" })
 console.log("note saved")`
 
-const frameOne = `const decision = await ctx.call("ask", { question: "publish the log?", options: ["yes", "no"] })
+const frameOne =
+  `const decision = await ctx.call("ask", { question: "publish the log?", options: ["yes", "no"], extra: "ignored" })
 ctx.done("approved=" + decision.approved)`
 
 const cellEvents = (source: string, id: string): ReadonlyArray<ModelEvent.ModelEvent> => [
@@ -515,6 +516,12 @@ describe("AgentSession", () => {
     // approving it installed the grant the resumed ask read.
     expect(outcome.requestedQuestion).toBe("publish the log?")
     expect(outcome.grantTokens.some((token) => token.startsWith(`ask/${outcome.runId}/`))).toBe(true)
+    expect(outcome.agentTrail).toContainEqual(expect.objectContaining({
+      eventType: "control.agent.transition-applied",
+      payload: expect.objectContaining({
+        transition: expect.objectContaining({ _tag: "complete", output: "approved=true" })
+      })
+    }))
     expect(outcome.agentTrail.length).toBeGreaterThan(0)
     expect(outcome.agentTrail.every((entry) => typeof (entry.payload as { readonly at?: unknown }).at === "number"))
       .toBe(true)

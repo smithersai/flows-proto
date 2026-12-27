@@ -33,25 +33,34 @@ export const GATEWAY_UPSTREAM_TIMEOUT_MS = 20_000
 
 /** A deadline expiring, told apart from a connection that failed outright. */
 export class GatewayTimeoutError extends Error {
-  constructor(seam: string) {
-    super(`${seam} did not answer within ${Math.round(GATEWAY_UPSTREAM_TIMEOUT_MS / 1000)}s.`)
+  constructor(seam: string, timeoutMs: number = GATEWAY_UPSTREAM_TIMEOUT_MS) {
+    super(`${seam} did not answer within ${timeoutMs / 1000}s.`)
   }
 }
 
 /**
- * `fetch` under a deadline. The timer is disarmed once the headers land, so a
- * streaming relay answer is never cut off mid-body.
+ * One deadline for headers and the body this caller consumes. Race the timer
+ * as well as aborting fetch, since a reader may not observe the signal.
  */
-const fetchWithDeadline = async (
+const fetchWithDeadline = async <T>(
   seam: string,
   url: string,
   init: RequestInit,
-  timeoutMs: number = GATEWAY_UPSTREAM_TIMEOUT_MS
-): Promise<Response> => {
+  timeoutMs: number,
+  read: (response: Response, deadline: Promise<never>) => Promise<T>
+): Promise<T> => {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new GatewayTimeoutError(seam)), timeoutMs)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new GatewayTimeoutError(seam, timeoutMs)
+      reject(error)
+      controller.abort(error)
+    }, timeoutMs)
+  })
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    const response = await Promise.race([fetch(url, { ...init, signal: controller.signal }), deadline])
+    return await read(response, deadline)
   } finally {
     clearTimeout(timer)
   }
@@ -203,11 +212,27 @@ const readBoundedResponseText = async (response: Response, limit = 240): Promise
     if (done) break
     detail += decoder.decode(value, { stream: true })
     if (detail.length >= limit) {
-      await reader.cancel().catch(() => {})
+      void reader.cancel().catch(() => {})
       break
     }
   }
   return detail.slice(0, limit).trim()
+}
+
+interface UpstreamAnswer {
+  readonly response: Response
+  readonly detail: string
+  readonly body: unknown
+}
+
+const readAnswer = async (response: Response, deadline: Promise<never>): Promise<UpstreamAnswer> => {
+  if (!response.ok) {
+    // A slow error body costs only its detail. The HTTP status is known.
+    const detail = await Promise.race([readBoundedResponseText(response), deadline]).catch(() => "")
+    return { response, detail, body: undefined }
+  }
+  const body: unknown = await Promise.race([response.json().catch(() => undefined), deadline])
+  return { response, detail: "", body }
 }
 
 const writeRecord = async (
@@ -275,9 +300,9 @@ export const fetchCloudToken = async (env: GatewayEnv, login: string): Promise<C
   if (serviceToken === undefined || serviceToken === "") {
     return { status: "not_configured", detail: "IDENTITY_SERVICE_TOKEN is unset on this deployment." }
   }
-  let response: Response
+  let answer: UpstreamAnswer
   try {
-    response = await fetchWithDeadline(
+    answer = await fetchWithDeadline(
       "The Cloud token door",
       new URL("/api/identity/cloud-token", upstream).toString(),
       {
@@ -285,7 +310,8 @@ export const fetchCloudToken = async (env: GatewayEnv, login: string): Promise<C
         headers: { "content-type": "application/json", "x-smithers-service-token": serviceToken },
         body: JSON.stringify({ login })
       },
-      upstreamTimeoutMs(env)
+      upstreamTimeoutMs(env),
+      readAnswer
     )
   } catch (error) {
     return {
@@ -293,14 +319,15 @@ export const fetchCloudToken = async (env: GatewayEnv, login: string): Promise<C
       detail: `The identity service is unreachable: ${error instanceof Error ? error.message : "unknown error"}`
     }
   }
+  const { response } = answer
   if (!response.ok) {
-    const detail = (await response.text().catch(() => "")).trim().slice(0, 200)
+    const detail = answer.detail.slice(0, 200)
     return {
       status: "unavailable",
       detail: `The Cloud token door answered HTTP ${response.status}${detail === "" ? "." : `: ${detail}`}`
     }
   }
-  const body = (await response.json().catch(() => undefined)) as
+  const body = answer.body as
     | { found?: unknown; token?: unknown; cloud?: { status?: unknown; reason?: unknown } }
     | undefined
   if (body?.found === true && typeof body.token === "string" && body.token !== "") {
@@ -330,9 +357,6 @@ export type ProvisionOutcome =
    */
   | { readonly status: "no_cloud_repo"; readonly detail: string }
 
-const readProvisionError = async (response: Response): Promise<string> =>
-  readBoundedResponseText(response).catch(() => "")
-
 /**
  * Provision-or-resume (§5): POST {cloud}/api/repos/{owner}/{repo}/gateway with
  * the user's Cloud token. Idempotent; on success ALWAYS adopt the returned
@@ -348,13 +372,21 @@ const provisionGateway = async (
   cloudToken: string
 ): Promise<ProvisionOutcome | { readonly status: "cloud_token_rejected" }> => {
   const base = env.SMITHERS_CLOUD_API_BASE_URL?.trim() || DEFAULT_CLOUD_API_BASE_URL
-  let response: Response
+  let answer: UpstreamAnswer
   try {
-    response = await fetchWithDeadline(
+    answer = await fetchWithDeadline(
       "Smithers Cloud",
       new URL(`/api/repos/${repo}/gateway`, base).toString(),
       { method: "POST", headers: { authorization: `Bearer ${cloudToken}` } },
-      upstreamTimeoutMs(env)
+      upstreamTimeoutMs(env),
+      async (response, deadline) => {
+        // These states need no detail. Return immediately even if the body stalls.
+        if ([401, 404, 409, 429].includes(response.status)) {
+          void response.body?.cancel().catch(() => {})
+          return { response, detail: "", body: undefined }
+        }
+        return readAnswer(response, deadline)
+      }
     )
   } catch (error) {
     /*
@@ -369,7 +401,7 @@ const provisionGateway = async (
       return {
         status: "provisioning",
         detail: `Smithers Cloud hasn't finished preparing the workspace for ${repo} yet — it took longer than ${
-          Math.round(upstreamTimeoutMs(env) / 1000)
+          upstreamTimeoutMs(env) / 1000
         }s to answer.`
       }
     }
@@ -378,8 +410,8 @@ const provisionGateway = async (
       detail: `Smithers Cloud is unreachable: ${error instanceof Error ? error.message : "unknown error"}`
     }
   }
+  const { response, detail } = answer
   if (response.status === 401) {
-    await response.body?.cancel()
     return { status: "cloud_token_rejected" }
   }
   if (response.status === 409) {
@@ -389,7 +421,6 @@ const provisionGateway = async (
     }
   }
   if (response.status === 404) {
-    await readProvisionError(response)
     return {
       status: "no_cloud_repo",
       detail: `${repo} isn't on Smithers Cloud yet, so there is no workspace to provision for it.`
@@ -402,14 +433,12 @@ const provisionGateway = async (
    * leaking "answered HTTP 429: {…}" is exactly the raw failure §4 is about.
    */
   if (response.status === 429) {
-    await readProvisionError(response)
     return {
       status: "no_capacity",
       detail: "Smithers Cloud has no free workspace capacity right now — nothing was queued; try again in a bit."
     }
   }
   if (!response.ok) {
-    const detail = await readProvisionError(response)
     if (response.status === 500 && detail.includes("no_capacity")) {
       return {
         status: "no_capacity",
@@ -421,7 +450,7 @@ const provisionGateway = async (
       detail: `Provisioning the workspace answered HTTP ${response.status}${detail === "" ? "." : `: ${detail}`}`
     }
   }
-  const body = (await response.json().catch(() => undefined)) as
+  const body = answer.body as
     | {
       base_url?: unknown
       token?: unknown
@@ -432,6 +461,7 @@ const provisionGateway = async (
     | undefined
   if (
     body === undefined ||
+    body === null ||
     typeof body.base_url !== "string" ||
     typeof body.token !== "string" ||
     typeof body.gateway_id !== "string" ||
@@ -571,7 +601,7 @@ export const callGateway = async (
   if (gateway.status !== "ready") return gateway
   /** Why the last attempt could not reach the gateway — stated, never swallowed. */
   let reason: string | undefined
-  const attempt = async (record: GatewayRecord): Promise<Response | undefined> => {
+  const attempt = async (record: GatewayRecord, first: boolean): Promise<Response | undefined> => {
     try {
       // The relay base_url is a PATH base (…/api/gateways/<id>): URL-joining
       // an absolute path would drop it, so concatenate instead.
@@ -587,22 +617,34 @@ export const callGateway = async (
           },
           ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) })
         },
-        upstreamTimeoutMs(env)
+        upstreamTimeoutMs(env),
+        async (response, deadline) => {
+          // The Worker reads finite RPC and event-list bodies in full. Only the
+          // long-lived event stream must outlive the initial response deadline.
+          if (path === "/v1/api/stream" || response.body === null) return response
+          if (first && response.status === 401) return response
+          const bytes = await Promise.race([response.arrayBuffer(), deadline]).catch((error) => {
+            if (response.ok) throw error
+            return null
+          })
+          return new Response(bytes, response)
+        }
       )
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error)
       return undefined
     }
   }
-  let response = await attempt(gateway.record)
-  /*
-   * Three things force exactly ONE re-provision, all from §5: a 401 (the VM
-   * was reprovisioned under a live token), an unreachable base_url, and a
-   * relay tunnel failure (the VM idle-suspended or was recycled behind a row
-   * that still reads `running`). Either way the cached record is stale and
-   * the fresh one is adopted — "never cache the token past a gateway_id
-   * change". One retry, never a loop.
-   */
+  let response = await attempt(gateway.record, true)
+  // A lost write response does not imply a rejected request. Do not
+  // re-provision or return a pollable state that could trigger another launch.
+  // An explicit 401 remains eligible for one retry with a renewed gateway.
+  if (response === undefined && init.replayable === false) {
+    return {
+      status: "unavailable",
+      detail: `The gateway may already have accepted this request. It was not sent again: ${reason}`
+    }
+  }
   const tunnelFailed = response !== undefined && isTunnelFailure(response.status)
   if (response === undefined || response.status === 401 || tunnelFailed) {
     // A record minted moments ago has already had its chance: re-POSTing
@@ -614,9 +656,8 @@ export const callGateway = async (
     ) {
       return { status: "ok", response }
     }
-    if (response !== undefined) await response.body?.cancel()
+    if (response !== undefined) void response.body?.cancel().catch(() => {})
     const renewed = await ensureGateway(env, login, repo, true)
-    if (renewed.status !== "ready") return renewed
     /*
      * A tunnel failure can also mean the engine took the write and only the
      * answer was lost, so a call that a repeat could duplicate is NOT
@@ -626,10 +667,13 @@ export const callGateway = async (
     if (tunnelFailed && init.replayable === false) {
       return {
         status: "unavailable",
-        detail: "Your workspace had gone to sleep. It is awake again — ask me once more."
+        detail: renewed.status === "ready"
+          ? "Your workspace had gone to sleep. It is awake again. Check for an existing run before retrying."
+          : "The gateway lost the reply. Check for an existing run before retrying."
       }
     }
-    response = await attempt(renewed.record)
+    if (renewed.status !== "ready") return renewed
+    response = await attempt(renewed.record, false)
   }
   if (response === undefined) {
     return {

@@ -14,6 +14,7 @@ import * as Model from "@smthrs/model/Model"
 import { ModelError } from "@smthrs/model/ModelError"
 import * as ModelEvent from "@smthrs/model/ModelEvent"
 import type * as Route from "@smthrs/model/Route"
+import { Node } from "@smthrs/plan"
 import * as Registry from "@smthrs/registry/Registry"
 import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { describe, expect, it } from "vitest"
@@ -811,5 +812,78 @@ describe("AgentAction event sink", () => {
     // the layer form sees.
     expect(seen.slice(0, 3)).toEqual(["discipline-armed", "turn-opened", "model-delta"])
     expect(seen).toContain("transition-applied")
+  })
+})
+
+describe("agent action dispatch", () => {
+  const Read = AgentAction.make("agent/test/Read", {
+    payload: { topic: Schema.String },
+    output: Schema.Number,
+    seat: "reader",
+    prompt: ({ topic }) => topic,
+    unmovedCap: 0,
+    maxFrames: 1
+  })
+  const Pair = Flow.make("agent/test/Pair", {
+    payload: { topic: Schema.String },
+    success: Schema.Struct({ a: Schema.Number, b: Schema.Number }),
+    error: AgentAction.AgentFailure,
+    body: ({ topic }) => Node.all({ a: Read.call({ topic: "same" }), b: Read.call({ topic }) })
+  })
+
+  const observed = (seen: Array<Agent.Options>) =>
+    Layer.effect(Agent.Agent)(
+      Effect.map(Agent.Agent, (agent) =>
+        Agent.make({
+          run: (options) => {
+            seen.push(options)
+            return agent.run(options)
+          }
+        }))
+    ).pipe(Layer.provide(Agent.layer))
+
+  it("retains single-step replay keys and inherits the host's unmoved cap", async () => {
+    const seen: Array<Agent.Options> = []
+    const cells = [answering("not JSON"), answering(`{"approved":true,"issues":[]}`)]
+    await Effect.runPromise(
+      ReviewFlow.execute({ diff: "review" }, { executionId: "direct" }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Reviewer.layer, Interpreter.layer(ReviewFlow)).pipe(
+            Layer.provideMerge(AgentAction.layerHost({ ...host, unmovedCap: 0 })),
+            Layer.provideMerge(seats(scripted(cells, []))),
+            Layer.provideMerge(Layer.merge(observed(seen), Agent.layerDefaults)),
+            Layer.provideMerge(Action.layerImplementations),
+            Layer.provideMerge(FlowEngine.layerMemory),
+            Layer.provideMerge(NodeCrypto.layer)
+          )
+        )
+      )
+    )
+    expect(seen.map((o) => o.session)).toEqual(["direct/agent/test/Reviewer#0", "direct/agent/test/Reviewer#1"])
+    expect(seen.map((o) => o.unmovedCap)).toEqual([0, 0])
+  })
+
+  it.each(["same", "different"])("separates stable call sites with %s payloads", async (topic) => {
+    const runPair = async () => {
+      const seen: Array<Agent.Options> = []
+      await Effect.runPromise(
+        Pair.execute({ topic }, { executionId: "pair" }).pipe(
+          Effect.provide(
+            Layer.mergeAll(Read.layer, Interpreter.layer(Pair)).pipe(
+              Layer.provideMerge(AgentAction.layerHost({ ...host, unmovedCap: 2 })),
+              Layer.provideMerge(seats(scripted([answering("7"), answering("7")], []))),
+              Layer.provideMerge(Layer.merge(observed(seen), Agent.layerDefaults)),
+              Layer.provideMerge(Action.layerImplementations),
+              Layer.provideMerge(FlowEngine.layerMemory),
+              Layer.provideMerge(NodeCrypto.layer)
+            )
+          )
+        )
+      )
+      expect(new Set(seen.map((o) => o.session)).size).toBe(2)
+      expect(seen.map((o) => o.unmovedCap)).toEqual([0, 0])
+      return seen.map((o) => o.session).sort()
+    }
+    expect(await runPair()).toEqual(await runPair())
   })
 })

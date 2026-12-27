@@ -165,9 +165,8 @@ const PatternAction = Schema.Literals(
  *
  * `*` compiles to `.*` and therefore crosses path separators, so
  * `fs:read src/*.ts` matches `src/nested/Capability.ts`. {@link subsumes}
- * recognises only `**` as recursive, so a grant written with `*` can never be
- * *proven* to cover anything and an envelope built from `*` patterns re-prompts
- * forever. Write `**` for a grant that has to be provable.
+ * proves coverage for identical resource patterns, including `src/*` against
+ * itself. Use `src/**` to prove coverage of distinct paths under `src`.
  *
  * @since 0.1.0
  * @category models
@@ -334,10 +333,15 @@ const isAbsolutePath = (path: string): boolean => path.startsWith("/") || /^[A-Z
 const isInsideWorkspace = (resource: string, workspaceRoot: string): boolean => {
   const root = lexicalPath(workspaceRoot)
   const normalizedResource = normalizeSlashes(resource)
+  const windowsRoot = /^[A-Za-z]:\//.test(root)
+  // A drive-relative path depends on the current directory for that drive.
+  // The workspace root alone cannot tell us which files a snapshot covers.
+  if (windowsRoot && /^[A-Za-z]:(?!\/)/.test(normalizedResource)) {
+    return false
+  }
   const resolved = lexicalPath(
     isAbsolutePath(normalizedResource) ? normalizedResource : `${root}/${normalizedResource}`
   )
-  const windowsRoot = /^[A-Za-z]:\//.test(root)
   const comparableRoot = windowsRoot ? root.toLowerCase() : root
   const comparableResolved = windowsRoot ? resolved.toLowerCase() : resolved
   const prefix = comparableRoot.endsWith("/") ? comparableRoot : `${comparableRoot}/`

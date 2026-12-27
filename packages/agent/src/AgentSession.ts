@@ -428,21 +428,16 @@ const effortFor = (
 /** The envelope an in-run ask approval binds to: the ask flow, nothing else. */
 const askEnvelope: Envelope = { capabilities: [], flows: ["ask"], budget: {} }
 
-interface AskInput {
-  readonly question: string
-  readonly options?: ReadonlyArray<string> | undefined
-}
-
 /**
  * The identity of one ask, derived from its run and whole input. Including the
  * run id prevents a grant for a byte-identical question in one run from
  * answering it in another, while remaining stable across this run's park and
- * resumed attempt. The raw call input and its decoded form digest identically
- * — both are plain JSON and canonical serialization sorts keys.
+ * resumed attempt. Both sides use the decoded input so that fields stripped
+ * by the schema never change the identity.
  */
 const askIdentity = (
   runId: string,
-  input: unknown
+  input: typeof StandardFlows.AskInput.Type
 ): { readonly digest: string; readonly requestId: string } => {
   const digest = Digest.digest(CanonicalJson.stringify({ input, runId }))
   return { digest, requestId: `ask/${runId}/${digest}` }
@@ -718,8 +713,19 @@ export const make = (
     const authorize = (runId: string) => (call: Cell.Call): Effect.Effect<void, HarnessError.HarnessError> =>
       Effect.gen(function*() {
         if (call.flowName !== StandardFlows.askFlow.name) return
-        const input = call.input as unknown as AskInput
-        const identity = askIdentity(runId, call.input)
+        // FlowBinding retries a failed decode without top-level nulls.
+        // AskInput has one optional key (options) and no nullable fields.
+        const raw = call.input
+        const decoded = Schema.decodeUnknownOption(StandardFlows.AskInput)(
+          raw !== null && typeof raw === "object" && !Array.isArray(raw)
+            ? Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== null))
+            : raw
+        )
+        // The binding reports invalid input to the cell without running the
+        // handler. There is no question to register with the operator.
+        if (Option.isNone(decoded)) return
+        const input = decoded.value
+        const identity = askIdentity(runId, input)
         const target = {
           _tag: "Node" as const,
           runId,
@@ -908,13 +914,20 @@ export const make = (
         // onto an array cannot block, so the frame always proceeds; the pump
         // below writes whatever has accumulated once the writer is free again.
         const pending: Array<{ readonly eventType: string; readonly payload: unknown }> = []
-        const flush = Effect.suspend(() =>
-          Effect.forEach(
-            pending.splice(0, pending.length),
-            (entry) => trail(payload.runId, entry.eventType, entry.payload),
-            { discard: true }
-          )
-        ).pipe(Effect.ignore)
+        const flush = Effect.suspend(() => {
+          // Bound each batch to its original size. A rejected write costs one
+          // event, and interrupting the pump leaves the rest for the final flush.
+          const size = pending.length
+          let attempted = 0
+          return Effect.whileLoop({
+            while: () => attempted < size,
+            body: () => {
+              const entry = pending[attempted++]!
+              return Effect.ignore(trail(payload.runId, entry.eventType, entry.payload))
+            },
+            step: () => {}
+          }).pipe(Effect.ensuring(Effect.sync(() => pending.splice(0, attempted))))
+        })
         // Journaling is best-effort on purpose: a full or rejecting journal
         // must not fail an agent run that is otherwise making progress.
         // Occurrence time is stamped into the payload because the pump

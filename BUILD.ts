@@ -20,6 +20,16 @@ export const packageManager = Smithers.PackageManager.Pnpm({ version: "11.21.0",
 export const bunRuntime = Smithers.Runtime.Bun({ version: ">=1.3.0" })
 export const bunPackageManager = Smithers.PackageManager.BunPackages({ runtime: bunRuntime })
 
+// The submodule sits outside the crate package. Expand its globs from the
+// workspace root so input discovery can enter the pinned repository.
+export const vendoredJj = Smithers.Filegroup({
+  srcs: [
+    Smithers.file("//.gitmodules"),
+    Smithers.glob("//vendor/jj/**/Cargo.toml"),
+    Smithers.glob("//vendor/jj/**/*.rs")
+  ]
+})
+
 export const rustToolchain = Smithers.RustToolchain.Pinned({})
 
 export const tsconfig = Smithers.Tsconfig({
@@ -89,6 +99,9 @@ export const ci = Smithers.GithubCiGen({
       toolchain: Smithers.CiToolchain.Needs({
         runtimes: [node, bun],
         jj,
+        ripgrep: "15.1.0",
+        foundry: "v1.5.1",
+        buildx: true,
         workflowLint: Smithers.CiToolchain.Actionlint({
           release: "1.7.11",
           workflows: [
@@ -185,7 +198,7 @@ export const ci = Smithers.GithubCiGen({
       runsOn: "macos-latest",
       continueOnError: true,
       timeoutMinutes: 60,
-      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj }),
+      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
       steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
     },
     {
@@ -194,7 +207,7 @@ export const ci = Smithers.GithubCiGen({
       runsOn: "windows-latest",
       continueOnError: true,
       timeoutMinutes: 60,
-      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj }),
+      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
       steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
     }
   ]

@@ -70,7 +70,64 @@ describe("NotificationQueue", () => {
     expect(error.code).toBe("idempotency_conflict")
   })
 
-  it("serializes concurrent admissions at the durable capacity", async () => {
+  it("refuses invalid notifications before writing a receipt or consuming the id", async () => {
+    const valid = item("retry", "steer")
+    const invalid: ReadonlyArray<Notification> = [
+      { ...valid, id: "" },
+      { ...valid, targetLineageId: "" },
+      { ...valid, provenance: { ...valid.provenance, sourceTurn: -1 } },
+      { ...valid, provenance: { ...valid.provenance, sourceTurn: 0.5 } }
+    ]
+    const result = await Effect.runPromise(
+      Effect.gen(function*() {
+        const journal = yield* Journal.Journal
+        const queue = yield* NotificationQueue.NotificationQueue
+        const errors = yield* Effect.forEach(invalid, (value) => queue.admit("run", value).pipe(Effect.flip))
+        yield* journal.flush
+        const page = yield* journal.entries({ runId: JournalEvent.RunId.make("run"), limit: 512 })
+        const receipt = yield* queue.admit("run", valid)
+        return { errors, page, receipt }
+      }).pipe(
+        Effect.provide(NotificationQueue.layer),
+        Effect.provide(TestJournal.layer()),
+        Effect.scoped
+      )
+    )
+    for (const error of result.errors) {
+      expect(error).toBeInstanceOf(NotificationQueue.NotificationError)
+      expect(error.code).toBe("notification_unavailable")
+    }
+    expect(result.page.entries).toEqual([])
+    expect(result.receipt).toMatchObject({ decision: "admitted", duplicate: false })
+  })
+
+  it("delivers independent updates with the same key at a shared idle boundary", async () => {
+    const progress = (id: string, targetLineageId: string): Notification => ({
+      ...item(id, "queue", targetLineageId),
+      _tag: "system-event",
+      delivery: "queue",
+      coalescingKey: "progress"
+    })
+    const root = progress("root", "run/root")
+    const child = progress("child", "run/root/child")
+    const update = progress("latest", "run/root/child")
+    const result = await run(
+      Effect.gen(function*() {
+        const queue = yield* NotificationQueue.NotificationQueue
+        const receipts = yield* Effect.forEach([root, child, update], (event) => queue.admit("run", event))
+        const drain = (targetLineageId: string) =>
+          queue.drain({ runId: "run", targetLineageId, boundary: "idle", wouldIdle: true })
+        const first = yield* drain(root.targetLineageId)
+        const second = yield* drain(child.targetLineageId)
+        return { receipts, first, second }
+      })
+    )
+    expect(result.first.notifications).toEqual([root])
+    expect(result.second.notifications).toEqual([update])
+    expect(result.receipts.map((receipt) => receipt.decision)).toEqual(["admitted", "admitted", "coalesced"])
+  })
+
+  it("serializes concurrent admissions and remembers a rejection after capacity frees up", async () => {
     const result = await run(Effect.gen(function*() {
       const queue = yield* NotificationQueue.NotificationQueue
       const receipts = yield* Effect.all(
@@ -83,12 +140,17 @@ describe("NotificationQueue", () => {
         boundary: "turn",
         wouldIdle: false
       })
-      return { receipts, drained }
+      const rejected = receipts.find((receipt) => receipt.decision === "rejected-full")!
+      const retry = yield* queue.admit("run", item(rejected.notificationId, "steer"))
+      const fresh = yield* queue.admit("run", item("new-id", "steer"))
+      return { receipts, drained, rejected, retry, fresh }
     }))
 
     expect(result.receipts.filter((receipt) => receipt.decision === "admitted")).toHaveLength(128)
     expect(result.receipts.filter((receipt) => receipt.decision === "rejected-full")).toHaveLength(1)
     expect(result.drained.notifications).toHaveLength(128)
+    expect(result.retry).toEqual({ ...result.rejected, duplicate: true })
+    expect(result.fresh).toMatchObject({ decision: "admitted", duplicate: false })
   })
 
   it("targets lineage, batches steers, and promotes one queued follow-up only at idle", async () => {
@@ -133,6 +195,29 @@ describe("NotificationQueue", () => {
     expect(result.idle.notifications.map(({ id }) => id)).toEqual(["root-queued-1"])
     expect(result.retry.notifications.map(({ id }) => id)).toEqual(["root-queued-1"])
     expect(result.retry.duplicate).toBe(true)
+  })
+
+  it("persists and replays promotions per lineage at a shared boundary", async () => {
+    const result = await run(
+      Effect.gen(function*() {
+        const queue = yield* NotificationQueue.NotificationQueue
+        yield* queue.admit("run", item("root", "steer"))
+        yield* queue.admit("run", item("child", "steer", "run/root/child"))
+        const drain = (targetLineageId: string, boundary = "shared-turn") =>
+          queue.drain({ runId: "run", targetLineageId, boundary, wouldIdle: false })
+        const root = yield* drain("run/root")
+        const child = yield* drain("run/root/child")
+        const retry = yield* drain("run/root/child")
+        const next = yield* drain("run/root/child", "next-turn")
+        return { root, child, retry, next }
+      })
+    )
+
+    expect(result.root.notifications.map(({ id }) => id)).toEqual(["root"])
+    expect(result.child.notifications.map(({ id }) => id)).toEqual(["child"])
+    expect(result.child.duplicate).toBe(false)
+    expect(result.retry).toEqual({ ...result.child, duplicate: true })
+    expect(result.next.notifications).toEqual([])
   })
 
   it("provides a typed unavailable noop", async () => {

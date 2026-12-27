@@ -59,6 +59,23 @@ describe("ScoreStore", () => {
     expect([output.first, output.second]).toEqual([true, false])
   })
 
+  it("isolates aggregates by both target and scorer", async () => {
+    const program = Effect.gen(function*() {
+      const store = yield* ScoreStore.ScoreStore
+      for (const [targetStepKey, scorerKey, score] of [["a", "x", 1], ["a", "y", 0.25], ["b", "x", 0]] as const) {
+        yield* store.record({ kind: "score", targetStepKey, scorerKey, score, at: 1 })
+      }
+      return {
+        observations: yield* store.observations("a", "x"),
+        aggregate: yield* store.aggregate("a", "x")
+      }
+    })
+    const layer = SqlScoreStore.layer.pipe(Layer.provide(TestDatabase.layer))
+    const output = await Effect.runPromise(Effect.provide(program, layer))
+    expect(output.observations).toMatchObject([{ targetStepKey: "a", scorerKey: "x", score: 1 }])
+    expect(output.aggregate).toEqual({ count: 1, mean: 1, min: 1 })
+  })
+
   it("rolls back a job claim when observation recording fails", async () => {
     const program = Effect.gen(function*() {
       const store = yield* ScoreStore.ScoreStore

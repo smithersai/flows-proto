@@ -452,6 +452,9 @@ export const Toolchain = Schema.Struct({
   runtimes: Schema.Array(RuntimeSetup),
   rust: Schema.optional(RustSetup),
   jj: Schema.optional(JjSetup),
+  ripgrep: Schema.optional(Schema.Literals(["15.1.0"])),
+  foundry: Schema.optional(Schema.Literals(["v1.5.1"])),
+  buildx: Schema.optional(Schema.Boolean),
   browser: Schema.optional(SystemBrowser),
   workflowLint: Schema.optional(WorkflowLint),
   artifacts: Schema.optional(ArtifactUpload)
@@ -494,6 +497,9 @@ export const Needs = (options: {
   readonly runtimes?: ReadonlyArray<RuntimeSetup> | undefined
   readonly rust?: RustSetup | undefined
   readonly jj?: JjSetup | undefined
+  readonly ripgrep?: "15.1.0" | undefined
+  readonly foundry?: "v1.5.1" | undefined
+  readonly buildx?: boolean | undefined
   readonly browser?: SystemBrowser | undefined
   readonly workflowLint?: WorkflowLint | undefined
   readonly artifacts?: ArtifactUpload | undefined
@@ -504,6 +510,9 @@ export const Needs = (options: {
     runtimes: options.runtimes ?? [],
     ...(options.rust === undefined ? {} : { rust: options.rust }),
     ...(options.jj === undefined ? {} : { jj: options.jj }),
+    ...(options.ripgrep === undefined ? {} : { ripgrep: options.ripgrep }),
+    ...(options.foundry === undefined ? {} : { foundry: options.foundry }),
+    ...(options.buildx === undefined ? {} : { buildx: options.buildx }),
     ...(options.browser === undefined ? {} : { browser: options.browser }),
     ...(options.workflowLint === undefined ? {} : { workflowLint: options.workflowLint }),
     ...(options.artifacts === undefined ? {} : { artifacts: options.artifacts })

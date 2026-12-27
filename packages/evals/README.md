@@ -37,6 +37,10 @@ const program = Effect.gen(function*() {
 
 `@smthrs/evals/package.json` is also exported. `internal/*` and nested `*/index` subpaths are not public.
 
+Scorers run inline unless you supply `options.scorer` or the `Runner` service. An explicit `null` expectation takes precedence over the binding's ground truth.
+
+`Regression.compare` selects baseline records by suite name. A score with no record in the current suite counts as missing baseline evidence. The Markdown report lists target failures. JSON reports represent dates as ISO strings and mark bigints, maps, sets and cycles with `$bigint`, `$map`, `$set` and `$circular` respectively.
+
 ## A worked suite
 
 `evals/agent/` in this repository is a committed suite built on these modules. It evaluates the flows agent itself — structured-output decoding, correction re-prompts, cell flow calls, the read-only frame cap, frame budgets, and seat resolution — offline against a scripted model, and gates the run on a committed baseline. Run it with `bun evals/agent/run.ts`.

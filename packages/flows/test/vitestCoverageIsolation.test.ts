@@ -63,18 +63,27 @@ describe("vitest coverage isolation conformance", () => {
       const manifest = JSON.parse(readFileSync(join(packagesDir, name, "package.json"), "utf8")) as {
         readonly exports?: Record<string, string>
         readonly publishConfig?: {
-          readonly exports?: Record<string, string | Record<string, string>>
+          readonly exports?: Record<string, unknown>
         }
       }
       expect(manifest.exports?.["."]).toBe("./src/index.ts")
       expect(manifest.exports?.["./*"]).toBe("./src/*.ts")
       for (const subpath of [".", "./*"] as const) {
         const target = manifest.publishConfig?.exports?.[subpath]
-        expect(target).toEqual({
-          types: subpath === "." ? "./dist/esm/index.d.ts" : "./dist/esm/*.d.ts",
-          import: subpath === "." ? "./dist/esm/index.js" : "./dist/esm/*.js",
-          require: subpath === "." ? "./dist/cjs/index.js" : "./dist/cjs/*.js"
-        })
+        const stem = subpath === "." ? "index" : "*"
+        // Capability publishes separate declarations for ESM and CommonJS.
+        if (name === "capability") {
+          expect(target).toEqual({
+            import: { types: `./dist/esm/${stem}.d.ts`, default: `./dist/esm/${stem}.js` },
+            require: { types: `./dist/cjs/${stem}.d.ts`, default: `./dist/cjs/${stem}.js` }
+          })
+        } else {
+          expect(target).toEqual({
+            types: `./dist/esm/${stem}.d.ts`,
+            import: `./dist/esm/${stem}.js`,
+            require: `./dist/cjs/${stem}.js`
+          })
+        }
       }
     }
   )

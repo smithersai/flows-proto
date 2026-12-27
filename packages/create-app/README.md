@@ -38,8 +38,8 @@ package's target map and the `smthrs` CLI addresses them as `//:dev`,
 
 A layer file applies to its own directory and everything below it. The nearest
 ancestor of each kind wins and nothing merges, so `flows/build/AGENT.ts` moves
-the build flows to another seat and leaves their sandbox and tools alone. The
-app root must provide all three, which is what makes resolution terminate.
+the build flows to another seat and leaves their sandbox and tools alone. Put
+all three at the app root to cover every flow.
 
 A flow never names a model. Its seat comes from the resolved `AGENT.ts`.
 
@@ -69,11 +69,16 @@ browser bundles; `sideEffects: []` lets a bundler drop the Node half.
 
 ```sh
 smthrs-routes           # write
-smthrs-routes --check   # exit 1 on drift, which is what //:routes runs
+smthrs-routes --check   # exit 1 on drift without writing
 ```
 
-The Vite plugin regenerates them on start and on every routed file change, so
-`pnpm dev` never serves a stale table.
+The `routes` target passes your `CreateApp` directory settings to the CLI.
+For a manual run, pass the matching flags, for example
+`smthrs-routes --app site --flows pipelines`.
+
+The Vite plugin regenerates the tables on start and when routed files appear
+or disappear. If the watcher reports an invalid tree, fix the offending path.
+The next routed file addition or removal retries generation.
 
 ## Testing a flow
 
@@ -89,6 +94,8 @@ cachedModelTest("chat answers a balance question", {
 ```
 
 Replay is the default: no network, no key. `SMTHRS_RECORD=1` records against
-the live seat named by `options.live` and rewrites the fixture.
+the live seat named by `options.live`. A recording with at least one call
+rewrites the fixture, including partial recordings. A failure before the first
+call leaves any previous fixture intact.
 
 See [the create-app guide](../../docs/pages/create-app.md).

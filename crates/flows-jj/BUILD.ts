@@ -12,12 +12,13 @@
  * `//crates/flows-jj` under the test verb would pull it into both.
  */
 import { Smithers } from "@smthrs/targets"
-import { runtime, rustToolchain } from "../../BUILD.ts"
+import { runtime, rustToolchain, vendoredJj } from "../../BUILD.ts"
 
 const cwd = "."
 
 /**
- * The crate sources, the vendored jj submodule's manifests, and the lockfile.
+ * The crate sources and manifest, workspace manifest, lockfile and toolchain.
+ * The vendoredJj dependency contributes Rust sources and manifests.
  *
  * `vendor/jj` is a git submodule the crate builds against; a checkout without it
  * fails on a missing manifest, which is why the CI jobs that use these targets
@@ -25,6 +26,7 @@ const cwd = "."
  */
 const sources = [
   Smithers.glob("//crates/flows-jj/**/*.rs"),
+  Smithers.file("//crates/flows-jj/Cargo.toml"),
   Smithers.file("//Cargo.toml"),
   Smithers.file("//Cargo.lock"),
   Smithers.file("//rust-toolchain.toml")
@@ -40,7 +42,7 @@ export const cargoFmt = Smithers.CargoLint({
   toolchain: rustToolchain,
   check: Smithers.Cargo.Fmt(),
   srcs: sources,
-  deps: [],
+  deps: [vendoredJj],
   cwd
 })
 
@@ -54,7 +56,7 @@ export const cargoClippy = Smithers.CargoLint({
   toolchain: rustToolchain,
   check: Smithers.Cargo.Clippy(),
   srcs: sources,
-  deps: [],
+  deps: [vendoredJj],
   cwd
 })
 
@@ -68,7 +70,7 @@ export const cargoTest = Smithers.CargoTest({
   toolchain: rustToolchain,
   check: Smithers.Cargo.Test(),
   srcs: sources,
-  deps: [],
+  deps: [vendoredJj],
   cwd
 })
 
@@ -106,7 +108,7 @@ export const wasmReproducibility = Smithers.NodeTest({
   runtime,
   runner: Smithers.entrypoint(Smithers.file("//crates/flows-jj/build-wasm.mjs"), ["--verify"]),
   srcs: [...sources, Smithers.file("//packages/jj/wasm/flows_jj.wasm")],
-  deps: [],
+  deps: [vendoredJj],
   env: { CARGO_TARGET_DIR: "target/wasm-reproducibility" },
   cwd
 })

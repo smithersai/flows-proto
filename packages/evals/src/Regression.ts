@@ -90,6 +90,8 @@ const compareText = (left: string, right: string): number => left < right ? -1 :
 /**
  * Compares a run to a baseline, preserving missing and inconclusive observations.
  *
+ * Only baseline records whose suite matches the run take part in the comparison.
+ *
  * @category constructors
  * @since 0.1.0
  * @slop
@@ -115,6 +117,7 @@ export const compare = (
   const baselineByKey = new Map<string, Array<BaselineRecord>>()
   const actualByKey = new Map<string, Array<Extract<Observation, { readonly kind: "score" }>>>()
   for (const record of baseline.records) {
+    if (record.suite !== run.suite) continue
     ;(baselineByKey.get(key(record.case, record.scorer)) ??
       baselineByKey.set(key(record.case, record.scorer), []).get(key(record.case, record.scorer))!).push(record)
   }

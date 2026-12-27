@@ -163,7 +163,7 @@ const runCase = (executor: CaseExecutorService, suiteCase: Case): Effect.Effect<
         case: suiteCase.name,
         error: new EvalError({
           code: "executor",
-          message: `Target failed for case '${suiteCase.name}'`,
+          message: `Target failed for case '${suiteCase.name}': ${cause.message}`,
           cause
         }),
         observations: []
@@ -181,7 +181,7 @@ const requestFor = (suiteCase: Case, execution: Execution, binding: Binding): Sc
     output: execution.output,
     ...(suiteCase.expected === undefined && binding.groundTruth === undefined
       ? {}
-      : { groundTruth: suiteCase.expected ?? binding.groundTruth }),
+      : { groundTruth: suiteCase.expected === undefined ? binding.groundTruth : suiteCase.expected }),
     ...(binding.context === undefined ? {} : { context: binding.context }),
     latencyMs: execution.latencyMs
   }
@@ -306,6 +306,8 @@ const score = (
 /**
  * Runs a fixed suite with bounded execution and declaration-order results.
  *
+ * Scorers run inline when neither `options.scorer` nor a {@link Runner} service is provided.
+ *
  * @category constructors
  * @since 0.1.0
  * @slop
@@ -313,7 +315,7 @@ const score = (
 export const run = (
   suite: Suite,
   options: RunOptions
-): Effect.Effect<RunResult, EvalError, CaseExecutor | Runner> =>
+): Effect.Effect<RunResult, EvalError, CaseExecutor> =>
   Effect.gen(function*() {
     const executor = yield* CaseExecutor
     const scorer = options.scorer ?? (yield* Effect.serviceOption(Runner)).pipe(

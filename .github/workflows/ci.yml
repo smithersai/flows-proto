@@ -32,7 +32,7 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
       - uses: foundry-rs/foundry-toolchain@v1
@@ -95,8 +95,10 @@ jobs:
       - name: Collect apps-e2e-artifacts
         run: |
           mkdir -p "$RUNNER_TEMP/apps-e2e-artifacts"
-          cp -R /tmp/smithers-*.png "$RUNNER_TEMP/apps-e2e-artifacts" 2>/dev/null || true
-          cp -R apps/reports "$RUNNER_TEMP/apps-e2e-artifacts/reports" 2>/dev/null || true
+          for file in '/tmp/smithers-'*'.png'; do
+            if [ -e "$file" ]; then cp -R -- "$file" "$RUNNER_TEMP/apps-e2e-artifacts"; fi
+          done
+          cp -R -- 'apps/reports' "$RUNNER_TEMP/apps-e2e-artifacts/reports"
       - name: Upload apps-e2e-artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -220,7 +222,7 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
       - name: Package test targets
@@ -236,9 +238,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v6
-        # The test runner spawns pnpm directly, so Windows needs pnpm.exe.
         with:
-          standalone: true
+          standalone: "true"
       - uses: actions/setup-node@v4
         with:
           node-version: 22.19.0
@@ -254,11 +255,10 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
       - name: Make the standalone pnpm binary available to Node child processes
-        shell: pwsh
         run: |
           # pnpm v11 adds its bin directory of CMD shims to PATH. Node's
           # shell-free spawn needs the native executable from the same setup.

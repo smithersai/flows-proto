@@ -3,9 +3,8 @@
  * served as a virtual module, so a wrong custom-property name is invisible at
  * build time and shows up as an unstyled component.
  *
- * The plugin half is driven directly rather than through a Vite dev server: it
- * only reads `config.root` and `server.watcher`, so a real server would add
- * startup cost and hide nothing.
+ * The plugin half is driven directly rather than through a Vite dev server: a
+ * stub watcher and logger are enough to exercise route updates.
  */
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -171,6 +170,46 @@ describe("createApp", () => {
 
     listeners[0]!(join(root, "app/panes/balances.tsx"))
     expect(readFileSync(join(root, "routes.ui.gen.ts"), "utf8")).toContain("balances")
+  })
+
+  it("reports a refused tree from the watcher and recovers once it is fixed", async () => {
+    const root = tree({ ...layers, "app/page.tsx": "export default () => null\n" })
+    const plugin = createApp({ root, manifest: async () => manifestOf(minimal) })
+    await plugin.configResolved({ root })
+
+    const errors: Array<string> = []
+    const listeners: Array<(file: string) => void> = []
+    plugin.configureServer({
+      config: { logger: { error: (message) => errors.push(message) } },
+      watcher: { on: (_event, listener) => listeners.push(listener) }
+    })
+
+    const invalid = join(root, "app/panes/Balances.tsx")
+    mkdirSync(dirname(invalid), { recursive: true })
+    writeFileSync(invalid, "export const Pane = {}\n")
+    expect(() => listeners[0]!(invalid)).not.toThrow()
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain("app/panes/Balances.tsx")
+
+    rmSync(invalid)
+    writeFileSync(join(root, "app/panes/balances.tsx"), "export const Pane = {}\n")
+    listeners[1]!(invalid)
+    expect(errors).toHaveLength(1)
+    expect(readFileSync(join(root, "routes.ui.gen.ts"), "utf8")).toContain("app/panes/balances.tsx")
+  })
+
+  it("recognizes a routed file reported with Windows separators", async () => {
+    const root = tree(layers)
+    const plugin = createApp({ root, manifest: async () => manifestOf(minimal) })
+    await plugin.configResolved({ root })
+
+    const listeners: Array<(file: string) => void> = []
+    plugin.configureServer({ watcher: { on: (_event, listener) => listeners.push(listener) } })
+
+    mkdirSync(join(root, "flows/chat"), { recursive: true })
+    writeFileSync(join(root, "flows/chat/flow.ts"), "export const Flow = {}\n")
+    listeners[0]!("C:\\app\\flows\\chat\\flow.ts")
+    expect(readFileSync(join(root, "routes.gen.ts"), "utf8")).toContain("flows/chat/flow.ts")
   })
 
   it("resolves only its own virtual modules", () => {

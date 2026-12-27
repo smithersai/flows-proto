@@ -5,7 +5,9 @@
  * repository's layout is not a rule.
  */
 import { afterEach, describe, expect, it } from "@effect/vitest"
+import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { stripTypeScriptTypes } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { defaultDirs } from "../src/app.ts"
@@ -37,6 +39,19 @@ const layers = {
 }
 
 describe("discover", () => {
+  it("emits the same nested routes regardless of file creation order", () => {
+    const paths = ["zeta", "build/plan", "alpha", "build/check"]
+    const tree = (ids: ReadonlyArray<string>) =>
+      appTree({
+        ...layers,
+        ...Object.fromEntries(ids.map((id) => [`flows/${id}/flow.ts`, "export const Flow = {}\n"]))
+      })
+    const forward = discover({ root: tree(paths), dirs })
+    const reverse = discover({ root: tree([...paths].reverse()), dirs })
+    expect(forward.flows.map((flow) => flow.id)).toEqual(["alpha", "build/check", "build/plan", "zeta"])
+    expect(render(forward)).toBe(render(reverse))
+  })
+
   it("names pages, panes, and flows by location", () => {
     const root = appTree({
       ...layers,
@@ -102,6 +117,19 @@ describe("discover", () => {
     const routes = discover({ root, dirs: { app: "site", flows: "pipelines", tools: "tools" } })
     expect(routes.pages).toEqual([{ route: "/", file: "site/page.tsx" }])
     expect(routes.flows.map((flow) => flow.id)).toEqual(["chat"])
+  })
+
+  it("keeps nested pane helpers out of the pane table and still routes nested pages", () => {
+    const root = appTree({
+      ...layers,
+      "app/panes/balances.tsx": "export const Pane = {}\n",
+      "app/panes/balances/Row.tsx": "export const Row = () => null\n",
+      "app/panes/balances/cell.tsx": "export const Cell = () => null\n",
+      "app/panes/balances/page.tsx": "export default () => null\n"
+    })
+    const routes = discover({ root, dirs })
+    expect(routes.panes).toEqual([{ name: "balances", file: "app/panes/balances.tsx" }])
+    expect(routes.pages).toEqual([{ route: "/panes/balances", file: "app/panes/balances/page.tsx" }])
   })
 })
 
@@ -293,6 +321,31 @@ describe("render", () => {
     expect(output).toContain("import * as layoutModule from \"./app/layout.tsx\"")
     expect(output).toContain("export const layout = layoutModule.default")
     expect(output).not.toContain("import * as layout from")
+  })
+
+  it("gives routes that sanitize alike distinct import names", () => {
+    const root = appTree({
+      ...layers,
+      "app/build-plan/page.tsx": "export default () => null\n",
+      "app/build/plan/page.tsx": "export default () => null\n",
+      "flows/build-plan/flow.ts": "export const Flow = {}\n",
+      "flows/build/plan/flow.ts": "export const Flow = {}\n"
+    })
+    const routes = discover({ root, dirs })
+    const runtime = render(routes)
+    const ui = renderUi(routes)
+    for (const source of [runtime, ui]) {
+      // Check actual ESM bindings without loading a flow or component.
+      const result = spawnSync(process.execPath, ["--input-type=module", "--check"], {
+        input: stripTypeScriptTypes(source),
+        encoding: "utf8",
+        timeout: 10_000
+      })
+      expect(result.status, result.stderr).toBe(0)
+    }
+    expect(runtime).toContain("file: \"flows/build-plan/flow.ts\", spec: flow_build_plan.Flow")
+    expect(runtime).toContain("file: \"flows/build/plan/flow.ts\", spec: flow_build_plan$1.Flow")
+    expect(ui).toContain("file: \"app/build/plan/page.tsx\", component: page__build_plan$1.default")
   })
 })
 

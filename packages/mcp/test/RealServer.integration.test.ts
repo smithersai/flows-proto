@@ -24,6 +24,7 @@ const fs = require("node:fs")
 const readline = require("node:readline")
 const mode = process.argv[1] || "normal"
 const closeMarker = process.argv[2]
+const pending = []
 
 if (closeMarker) {
   process.on("SIGTERM", () => {
@@ -93,10 +94,18 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       succeed(request, { content: "malformed content", isError: true })
       return
     }
-    succeed(request, {
+    const result = {
       content: [{ type: "text", text: String(request.params.arguments.a + request.params.arguments.b) }],
       isError: false
-    })
+    }
+    if (mode === "reverse-pair") {
+      pending.push({ request, result })
+      if (pending.length === 2) {
+        for (const pair of pending.splice(0).reverse()) succeed(pair.request, pair.result)
+      }
+      return
+    }
+    succeed(request, result)
   }
 })
 `
@@ -121,6 +130,20 @@ describe("McpClient against a real MCP server", () => {
         inputSchema: { type: "object", properties: { a: {}, b: {} } }
       },
       { name: "error", description: undefined, inputSchema: { type: "object" } }
+    ])
+  })
+
+  it("matches concurrent calls by id when the server replies in reverse order", async () => {
+    const results = await execute(Effect.scoped(Effect.gen(function*() {
+      const client = yield* connectNode("reverse-pair")
+      return yield* Effect.all([
+        client.callTool("add", { a: 2, b: 3 }),
+        client.callTool("add", { a: 10, b: 7 })
+      ], { concurrency: 2 })
+    })))
+    expect(results.map((result) => result.content)).toEqual([
+      [{ type: "text", text: "5" }],
+      [{ type: "text", text: "17" }]
     ])
   })
 

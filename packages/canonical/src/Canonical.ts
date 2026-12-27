@@ -27,6 +27,9 @@ const CanonicalString = Schema.String.pipe(
   Schema.brand("@smthrs/canonical/Canonical")
 )
 
+/** @private */
+const messageOf = (cause: unknown): string => cause instanceof Error ? cause.message : String(cause)
+
 /**
  * An RFC 8785 canonical JSON document.
  *
@@ -69,14 +72,17 @@ export const Canonical = Schema.Unknown.pipe(
         },
         catch: (cause) =>
           new SchemaIssue.InvalidValue(
-            { message: cause instanceof Error ? cause.message : String(cause) },
+            { message: messageOf(cause) },
             value,
             parseOptions
           )
       })
     ),
-    encode: SchemaGetter.transform(
-      (document) => JSON.parse(document) as unknown
+    encode: SchemaGetter.transformOrFail((document, parseOptions) =>
+      Effect.try({
+        try: () => JSON.parse(document) as unknown,
+        catch: (cause) => new SchemaIssue.InvalidValue({ message: messageOf(cause) }, document, parseOptions)
+      })
     )
   })
 )

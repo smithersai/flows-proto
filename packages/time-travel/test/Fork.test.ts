@@ -40,6 +40,25 @@ describe("fork", () => {
       ])
     }))
 
+  it.effect("copies only the selected lineage's records and anchors", () =>
+    Effect.gen(function*() {
+      const store = Memory.make({
+        records: [
+          { runId: "r", seq: 1, eventId: "a", lineageId: "other", payload: "exclude" },
+          { runId: "r", seq: 2, eventId: "b", lineageId: "main", payload: "keep" }
+        ],
+        snapshots: [
+          { runId: "r", frame: { lineageId: "other", seq: 1 }, changeId: "other-1" },
+          { runId: "r", frame: { lineageId: "main", seq: 2 }, changeId: "main-2" }
+        ]
+      })
+      const fork = yield* store.createFork("r", { lineageId: "main", seq: 2 })
+      expect(store.state().records.filter((record) => record.runId === fork.runId).map((r) => r.payload))
+        .toEqual(["keep"])
+      expect(store.state().snapshots.filter((row) => row.runId === fork.runId).map((row) => row.changeId))
+        .toEqual(["main-2"])
+    }))
+
   it.effect("refuses a fork when any ancestor is live", () =>
     Effect.gen(function*() {
       const store = Memory.make({

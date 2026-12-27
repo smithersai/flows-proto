@@ -63,6 +63,7 @@ describe("targets", () => {
 
   it("keys the route tables on the routed files and PACKAGE.ts, and on nothing else", () => {
     const attrs = Target.metadata(app({ dirs: { app: "site", flows: "pipelines" } }).routes).attrs as {
+      readonly args: ReadonlyArray<string>
       readonly data: readonly [ReadonlyArray<{ readonly pattern: string }>, { readonly path: string }]
     }
     expect(attrs.data[0].map((glob) => glob.pattern)).toEqual([
@@ -76,6 +77,7 @@ describe("targets", () => {
       "**/TOOLS.ts"
     ])
     expect(attrs.data[1].path).toBe("//PACKAGE.ts")
+    expect(attrs.args).toEqual(["--app", "site", "--flows", "pipelines", "--tools", "tools"])
   })
 
   it("serves on the port it waits for, with the network open", () => {

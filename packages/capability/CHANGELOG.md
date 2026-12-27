@@ -1,5 +1,16 @@
 # @smthrs/capability
 
+## [Unreleased]
+
+### Fixed
+
+- Drive-relative writes such as `C:notes.txt` now count as irreversible in
+  Windows drive workspaces. A snapshot cannot guarantee their recovery.
+- Published CommonJS entry points now select CommonJS declarations for the
+  root and both subpaths. ESM imports continue to use the ESM declarations.
+- Permission error descriptions escape line breaks while preserving structured
+  errors and the capability text used in durable keys.
+
 ## 0.1.0
 
 - Extracted `Capability` and `Permission` from `@smthrs/kernel` into a leaf

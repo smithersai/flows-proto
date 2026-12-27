@@ -122,9 +122,9 @@ flows/
 ```
 
 `flows/build/AGENT.ts` moves the build flows to another seat and leaves their
-sandbox and tools resolving to the root. The app root must provide all three
-kinds; that is what makes resolution terminate, and a flow with no ancestor of
-some kind is a `missing_layer` error rather than a silent default.
+sandbox and tools resolving to the root. Put all three kinds at the app
+root to cover every flow. A flow with a missing layer reports `missing_layer`
+when the search reaches the root.
 
 ## Flows
 
@@ -197,7 +197,7 @@ optional.
 
 ```sh
 smthrs-routes           # write
-smthrs-routes --check   # exit 1 on drift; this is what `smthrs '//:routes'` runs
+smthrs-routes --check   # exit 1 on drift without writing
 ```
 
 `routes.gen.ts` holds every flow with its three resolved layers, plus the pane
@@ -225,7 +225,8 @@ Both are deterministic: the router sorts every input, so two identical trees
 render byte-identical files and CI can treat any difference as drift.
 
 The Vite plugin regenerates them when the config resolves and whenever a routed
-file appears or disappears, so `pnpm dev` never serves a stale table.
+file appears or disappears. If a change makes the tree invalid, the watcher
+logs the error and retries when a routed file appears or disappears again.
 
 ```ts
 // vite.config.ts
@@ -280,9 +281,10 @@ cachedModelTest("chat answers a balance question", {
 
 Replay is the default: the fixture is decoded and served by a recorded model, so
 the test needs no network and no key. `SMTHRS_RECORD=1` builds the live model
-from `options.live`, records every request and its events, and rewrites the
-fixture; a run with no `live` fails with that message rather than recording
-against a noop.
+from `options.live` and records every request and its events. A recording with
+at least one call replaces the fixture, including a partial recording. A
+failure before the first call leaves the previous fixture intact. Recording
+requires `live`.
 
 The default loader re-runs the router and imports only the named flow and its
 three layer files. `routes.gen.ts` is deliberately not used: it imports every

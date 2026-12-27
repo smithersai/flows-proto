@@ -78,12 +78,28 @@ const LOG_KEY = "reports"
 const encoder = new TextEncoder()
 const sizeOf = (value: unknown): number => encoder.encode(JSON.stringify(value) ?? "").length
 
+/** Leave at least half an oversized record for the report and its framing. */
+const capMetadata = (value: string): string => {
+  const limit = CLIENT_ERROR_RECORD_MAX_BYTES / 4
+  if (sizeOf(value) <= limit) return value
+  let head = value.slice(0, limit)
+  while (sizeOf(head + "…") > limit) head = head.slice(0, Math.floor(head.length * 0.75))
+  // Avoid splitting a supplementary character at the cut.
+  return head.replace(/[\uD800-\uDBFF]$/, "") + "…"
+}
+
 /** One report, cut to its byte budget. The truncation is stated, never silent. */
 export const capRecord = (record: ClientErrorRecord): ClientErrorRecord => {
   if (sizeOf(record) <= CLIENT_ERROR_RECORD_MAX_BYTES) return record
+  const trimmed: ClientErrorRecord = {
+    ...record,
+    ...(record.page === undefined ? {} : { page: capMetadata(record.page) }),
+    ...(record.userAgent === undefined ? {} : { userAgent: capMetadata(record.userAgent) })
+  }
+  if (sizeOf(trimmed) <= CLIENT_ERROR_RECORD_MAX_BYTES) return trimmed
   const text = typeof record.report === "string" ? record.report : (JSON.stringify(record.report) ?? "")
   const withHead = (head: string): ClientErrorRecord => ({
-    ...record,
+    ...trimmed,
     report: `${head}… [truncated from ${text.length} characters]`
   })
   /*
@@ -129,13 +145,13 @@ export class ClientErrorLog {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
-    const stored = (await this.ctx.storage.get<ReadonlyArray<ClientErrorRecord>>(LOG_KEY)) ?? []
     switch (url.pathname) {
       case "/append": {
         const record = (await request.json().catch(() => undefined)) as ClientErrorRecord | undefined
         if (record === undefined) return new Response("bad record", { status: 400 })
-        // Newest first, oldest evicted: a storm never buries the report
-        // that is being read right now.
+        // Read only after the request body completes. Another append could
+        // finish during that wait, leaving an earlier snapshot stale.
+        const stored = (await this.ctx.storage.get<ReadonlyArray<ClientErrorRecord>>(LOG_KEY)) ?? []
         const next = bounded([capRecord(record), ...stored])
         await this.ctx.storage.put(LOG_KEY, next)
         return new Response(JSON.stringify({ status: "ok", kept: next.length }), {
@@ -143,6 +159,7 @@ export class ClientErrorLog {
         })
       }
       case "/read": {
+        const stored = (await this.ctx.storage.get<ReadonlyArray<ClientErrorRecord>>(LOG_KEY)) ?? []
         const asked = Number(url.searchParams.get("limit") ?? CLIENT_ERROR_LOG_LIMIT)
         const limit = Number.isInteger(asked) && asked > 0
           ? Math.min(asked, CLIENT_ERROR_LOG_LIMIT)

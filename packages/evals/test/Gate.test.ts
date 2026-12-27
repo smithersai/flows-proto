@@ -1,7 +1,12 @@
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import { describe, expect, it } from "vitest"
+import * as CaseExecutor from "../src/CaseExecutor.ts"
 import { EvalError } from "../src/EvalError.ts"
 import * as Gate from "../src/Gate.ts"
+import * as Regression from "../src/Regression.ts"
+import * as Runner from "../src/Runner.ts"
+import * as Suite from "../src/Suite.ts"
 
 const report = (
   observations: ReadonlyArray<
@@ -100,6 +105,20 @@ describe("Gate", () => {
     )
     expect(targetFailed).toMatchObject({ _tag: "Inconclusive", reasons: [expect.stringContaining("target crashed")] })
     expect(missing).toMatchObject({ _tag: "Inconclusive", reasons: [expect.stringContaining("missing run")] })
+  })
+
+  it("includes the executor's message for a real run failure", async () => {
+    const executor = CaseExecutor.make(() =>
+      Effect.fail(new EvalError({ code: "executor", message: "connection refused" }))
+    )
+    const verdict = await Effect.runPromise(
+      Effect.gen(function*() {
+        const suite = yield* Suite.make({ name: "s", concurrency: 1, cases: [{ name: "x", input: 1 }] })
+        const run = yield* Runner.run(suite, { runId: "run", at: "2026-01-01T00:00:00.000Z" })
+        return yield* Gate.check(yield* Regression.compare({ version: 1, records: [] }, run))
+      }).pipe(Effect.provide(Layer.succeed(CaseExecutor.CaseExecutor)(executor)))
+    )
+    expect(Gate.ciGrade(verdict).summary).toContain("connection refused")
   })
 })
 

@@ -368,7 +368,8 @@ export const runCachedModelTest = async <P, O>(
     )
     await options.expect(output)
   } finally {
-    if (recording()) writeFixture(fixturePath, calls)
+    // Keep partial calls for diagnosis, but never replace a fixture with an empty recording.
+    if (recording() && calls.length > 0) writeFixture(fixturePath, calls)
   }
 
   if (recording()) {

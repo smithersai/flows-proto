@@ -246,7 +246,10 @@ describe("openCache", () => {
   })
 
   it("refuses a publication larger than the server's action-cache bound", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response(null, { status: 201 })))
+    const next = { ...result, key: "other" }
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(JSON.stringify({ keyDigest: next.key, result: next })))
+    )
     const warnings: string[] = []
     const cache = await openCache({
       workspaceRoot: root,
@@ -259,7 +262,9 @@ describe("openCache", () => {
       cache.put(result.key, { ...result, output: "x".repeat(remoteEntryLimit) })
     ).resolves.toBeUndefined()
     expect(fetch).not.toHaveBeenCalled()
-    expect(warnings).toEqual(["smthrs: remote cache disabled after a failure: PUT request failed"])
+    expect(await cache.get(next.key)).toEqual(next)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(warnings).toEqual([])
     await cache.close()
   })
 

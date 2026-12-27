@@ -115,6 +115,20 @@ describe("the client-error log (Durable Object state)", () => {
     expect(await readClientErrors(undefined)).toEqual({ total: 0, reports: [] })
   })
 
+  test("a slow append preserves reports written while its body was in flight", async () => {
+    const log = new ClientErrorLog({ storage: memoryStorage() })
+    const logs: ClientErrorNamespace = { idFromName: (name) => name, get: () => log }
+    let release!: (record: ClientErrorRecord) => void
+    const body = new Promise<ClientErrorRecord>((resolve) => {
+      release = resolve
+    })
+    const slow = log.fetch({ url: "https://client-errors.internal/append", json: () => body } as unknown as Request)
+    await appendClientError(logs, { at: new Date(1).toISOString(), report: "fast" })
+    release({ at: new Date(0).toISOString(), report: "slow" })
+    await slow
+    expect((await readClientErrors(logs)).reports.map((row) => row.report)).toEqual(["slow", "fast"])
+  })
+
   test("a failing log never fails the report", async () => {
     const broken: ClientErrorNamespace = {
       idFromName: (name) => name,
@@ -248,6 +262,18 @@ describe("the log stays inside one storage value", () => {
     // The head of the report survives — what broke is usually in the first lines.
     expect(String(capped.report)).toContain("xxxxx")
     expect(capped.at).toBe("2026-08-18T00:00:00.000Z")
+  })
+
+  test("oversized metadata leaves room for the reported error within the UTF-8 byte budget", () => {
+    for (const text of ["x", "例", "\n", "🌐"]) {
+      const metadata = text.repeat(8_000)
+      const report = { message: "boom" }
+      const capped = capRecord({ at: new Date(0).toISOString(), page: metadata, userAgent: metadata, report })
+      expect(new TextEncoder().encode(JSON.stringify(capped)).length).toBeLessThanOrEqual(CLIENT_ERROR_RECORD_MAX_BYTES)
+      expect(capped.report).toEqual(report)
+      expect(capped.page).toEndWith("…")
+      expect(capped.userAgent).toEndWith("…")
+    }
   })
 
   test("a small report is left exactly as it was", () => {

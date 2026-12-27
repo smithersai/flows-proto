@@ -7,7 +7,7 @@
  */
 import { Journal, JournalEvent } from "@smthrs/journal"
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
-import type * as NotificationModel from "./Notification.ts"
+import * as NotificationModel from "./Notification.ts"
 import * as NotificationEvent from "./NotificationEvent.ts"
 import * as NotificationState from "./NotificationState.ts"
 import { defaultCapacity } from "./Projection.ts"
@@ -155,6 +155,8 @@ const sameNotification = (
   right: NotificationModel.Notification
 ): boolean => canonical(left) === canonical(right)
 
+const isNotification = Schema.is(NotificationModel.Notification)
+
 interface Loaded {
   readonly entries: ReadonlyArray<JournalEvent.Entry>
   readonly state: NotificationState.State
@@ -200,8 +202,10 @@ const load = (
 const admissionSource = (id: string): JournalEvent.SourceId =>
   JournalEvent.SourceId.make(`/notifications/admission/${id}`)
 
-const drainSource = (boundary: string): JournalEvent.SourceId =>
-  JournalEvent.SourceId.make(`/notifications/drain/${boundary}`)
+// Replay looks up the (lineage, boundary) pair in the event payload, including
+// older events. Use a separate prefix so new keys cannot alias a legacy boundary.
+const drainSource = (input: DrainInput): JournalEvent.SourceId =>
+  JournalEvent.SourceId.make(`/notifications/drain-v2/${JSON.stringify([input.targetLineageId, input.boundary])}`)
 
 /**
  * Journal-backed production layer. Admission and drain evidence is written
@@ -218,8 +222,12 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
     const journal = yield* Journal.Journal
     const operations = yield* Semaphore.make(1)
     return make({
-      admit: Effect.fn("NotificationQueue.admit")((rawRunId, notification) =>
-        operations.withPermits(1)(journal.transact(Effect.gen(function*() {
+      admit: Effect.fn("NotificationQueue.admit")(function*(rawRunId, notification) {
+        // Replay ignores malformed events, so never acknowledge one as durable.
+        if (!isNotification(notification)) {
+          return yield* new NotificationError({ message: "Invalid notification" })
+        }
+        return yield* operations.withPermits(1)(journal.transact(Effect.gen(function*() {
           const runId = JournalEvent.RunId.make(rawRunId)
           const loaded = yield* load(journal, runId)
           const prior = loaded.entries.find((entry) => {
@@ -275,7 +283,7 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
             duplicate: receipt._tag === "Duplicate"
           }
         })))
-      ),
+      }),
       drain: Effect.fn("NotificationQueue.drain")((input) =>
         operations.withPermits(1)(journal.transact(Effect.gen(function*() {
           const runId = JournalEvent.RunId.make(input.runId)
@@ -315,7 +323,7 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
           yield* journal.emitDurableUnfenced(
             new JournalEvent.Input({
               runId,
-              sourceId: drainSource(input.boundary),
+              sourceId: drainSource(input),
               sourceSeq: JournalEvent.SourceSeq.make(0),
               eventType: NotificationEvent.PromotedEventType,
               payload: {

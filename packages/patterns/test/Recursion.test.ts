@@ -55,6 +55,17 @@ describe("Recursion", () => {
     ).toThrow(PatternError)
   })
 
+  it("shares the fuel budget across sibling branches", () => {
+    const recursive = Recursion.recurse({ child, fuel: 3, depth: 2, fanout: 2 })
+    const tree = {
+      input: "root",
+      children: [{ input: "left" }, { input: "right" }]
+    }
+
+    expect(Graph.nodes(Graph.build(recursive, tree)).filter((node) => node.kind === "FlowCall")).toHaveLength(3)
+    expect(() => Graph.build(Recursion.recurse({ child, fuel: 2, depth: 2, fanout: 2 }), tree)).toThrow(PatternError)
+  })
+
   it("refuses a symbolic tree instead of silently planning one leaf", () => {
     const recursive = Recursion.recurse({ child, fuel: 4, depth: 3, fanout: 2 })
     const composed = Flow.make({
