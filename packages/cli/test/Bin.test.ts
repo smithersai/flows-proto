@@ -43,4 +43,16 @@ describe("flows executable", () => {
     expect(result.status).toBe(2)
     expect(result.stderr).toContain("--filter")
   })
+
+  it("prints help successfully and identifies an unknown subcommand as a usage error", () => {
+    const help = run(["--help"])
+    expect(help.error).toBeUndefined()
+    expect(help.status).toBe(0)
+    expect(help.stdout).toContain("flows")
+
+    const unknown = run(["no-such-command"])
+    expect(unknown.error).toBeUndefined()
+    expect(unknown.status).toBe(2)
+    expect(unknown.stderr).toContain("no-such-command")
+  })
 })

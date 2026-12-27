@@ -58,6 +58,15 @@ describe("Ls", () => {
     }
   })
 
+  it("reports the path of a regular file passed as the directory", async () => {
+    const path = "/work/a.txt"
+    const failure = await execute(Effect.provide(
+      Effect.flip(Ls.run({ path })),
+      layer({ files: { [path]: "contents" } })
+    ))
+    expect(failure).toMatchObject({ code: "not_a_file", path })
+  })
+
   it("declares sealed hermetic effects and narrows each invocation", () => {
     expect(Ls.effects).toMatchObject({ tier: "sealed", mode: "hermetic" })
     expect(Ls.effectsFor({ path: "/a.txt" }).reads).toEqual(["/a.txt"])

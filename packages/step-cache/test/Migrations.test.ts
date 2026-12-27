@@ -74,12 +74,18 @@ describe("step-cache migrations", () => {
           "('fractional-seq', '{}', '{}', 0, 'run', 0.5)",
           "('unsafe-seq', '{}', '{}', 0, 'run', 9007199254740992)"
         ] as const
-        return yield* Effect.forEach(invalidRows, (values) =>
-          Effect.exit(sql.unsafe(
-            `INSERT INTO flows_step_cache (
+        const tables = ["flows_step_cache", "flows_step_cache_recorded"] as const
+        const results = []
+        for (const table of tables) {
+          const insert = `INSERT INTO ${table} (
             key_digest, result_json, meta_json, created_at_ms, recorded_run_id, recorded_event_seq
-          ) VALUES ${values}`
-          )))
+          ) VALUES `
+          yield* sql.unsafe(insert + "('valid', '{}', '{}', 0, 'run', 0)")
+          for (const values of invalidRows) {
+            results.push(yield* Effect.exit(sql.unsafe(insert + values)))
+          }
+        }
+        return results
       }))
 
       expect(outcomes.every(Exit.isFailure)).toBe(true)

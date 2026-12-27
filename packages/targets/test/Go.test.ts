@@ -107,4 +107,14 @@ describe("S.Go.Toolchain experiments", () => {
       /experiments must be non-empty strings/
     )
   })
+
+  it("requires file declarations for both the module and checksum inputs", () => {
+    const options = { mod: S.file("//go.mod"), sum: S.file("//go.sum"), versions: nix }
+    for (const key of ["mod", "sum"] as const) {
+      const invalid = { ...options, [key]: "//go." + key }
+      expect(() => S.Go.Toolchain(invalid)).toThrow(
+        new TypeError("Go.Toolchain mod and sum must be S.file declarations")
+      )
+    }
+  })
 })

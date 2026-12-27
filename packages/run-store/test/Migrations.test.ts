@@ -23,7 +23,15 @@ describe("run-store migrations", () => {
     Effect.gen(function*() {
       yield* migrated(Effect.gen(function*() {
         yield* Migrations.run
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        yield* sql`
+          INSERT INTO flows_runs (run_id, status, created_at_ms, state_json)
+          VALUES ('saved', 'pending', 7, '{"value":1}')
+        `
+        const before = yield* sql`SELECT * FROM flows_runs WHERE run_id = 'saved'`
+        expect(before).toHaveLength(1)
         yield* Migrations.run
+        expect(yield* sql`SELECT * FROM flows_runs WHERE run_id = 'saved'`).toEqual(before)
       }))
     }))
 

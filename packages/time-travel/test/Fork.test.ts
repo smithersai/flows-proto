@@ -70,9 +70,11 @@ describe("fork", () => {
         liveRuns: new Set(["root"])
       })
 
+      const before = store.state().records.map((record) => ({ ...record }))
       const failure = yield* (
         Effect.flip(store.createFork("child", { lineageId: "child", seq: 0 }))
       )
       expect(failure.code).toBe("live_parent")
+      expect(store.state().records).toEqual(before)
     }))
 })
