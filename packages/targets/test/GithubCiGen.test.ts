@@ -235,7 +235,7 @@ describe("render", () => {
     )
     const workflow = render(attrsOf({ ...goldenAttrs, jobs }))
     const [linux, windows, rust] = parseWorkflow(workflow).jobs
-    expect(workflow).toContain("tool_versions: ripgrep 15.1.0")
+    expect(workflow).toContain("tool_versions: ripgrep 15.1.0\n          cache: \"false\"")
     expect(workflow).toContain("version: v1.5.1")
     expect(linux!.steps.some((step) => step.uses === "docker/setup-buildx-action@v3")).toBe(true)
     expect(windows!.steps.some((step) => step.run?.includes("pnpm.exe"))).toBe(true)

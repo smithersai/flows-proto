@@ -35,6 +35,7 @@ jobs:
         uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
+          cache: "false"
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.5.1
@@ -225,6 +226,7 @@ jobs:
         uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
+          cache: "false"
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:
@@ -258,6 +260,7 @@ jobs:
         uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
         with:
           tool_versions: ripgrep 15.1.0
+          cache: "false"
       - name: Make the standalone pnpm binary available to Node child processes
         run: |
           # pnpm v11 adds its bin directory of CMD shims to PATH. Node's

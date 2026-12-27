@@ -624,7 +624,9 @@ export const toolchainSteps = (attrs: Attrs, job: Job): ReadonlyArray<RenderedSt
     steps.push({
       name: "Install ripgrep for native search conformance",
       uses: actions.mise,
-      with: { tool_versions: `ripgrep ${needs.ripgrep}` }
+      // Restoring a workspace-wide cache can outlast the entire job.
+      // This single pinned binary takes less than a second to install.
+      with: { tool_versions: `ripgrep ${needs.ripgrep}`, cache: "false" }
     })
   }
   if (needs.foundry !== undefined) steps.push({ uses: actions.foundry, with: { version: needs.foundry } })
