@@ -47,6 +47,19 @@ describe("Graph", () => {
     ])
   })
 
+  it("keeps dotted and escaped member names distinct from nested nodes", () => {
+    const graph = Graph.build(Node.all({
+      a: Node.all({ b: Node.succeed("nested") }),
+      "a.all.b": Node.succeed("dotted"),
+      "a%2Eall%2Eb": Node.succeed("escaped")
+    }))
+    const ids = Graph.nodes(graph).map((node) => node.id)
+
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids).toContain("root.all.a.all.b")
+    expect(keyMaterial(graph)).toHaveLength(ids.length)
+  })
+
   it("inherits placement lexically and lets a node override it", () => {
     const flow = Flow.within(
       Flow.make({ body: () => Node.within(Node.succeed("ok"), Placement.client()) }),
@@ -147,6 +160,23 @@ describe("Graph", () => {
         paths: ["secret.txt"]
       }
     ])
+  })
+
+  it("checks a child flow's own effects against the annotation on its call", () => {
+    const child = Flow.make({
+      effects: effect({ writes: ["other.txt"] }),
+      body: () => Node.dynamic({})
+    })
+    const parent = Flow.make({
+      effects: effect({ writes: ["out/**"] }),
+      body: () => Node.withEffects(child(undefined), effect({ writes: ["out/a"] }))
+    })
+
+    expect(Graph.diagnostics(Graph.build(parent))).toMatchObject([
+      { code: "effect_outside_envelope", paths: ["other.txt"] }
+    ])
+    const allowed = Node.withEffects(child(undefined), effect({ writes: ["other.txt"] }))
+    expect(Graph.diagnostics(Graph.build(allowed))).toEqual([])
   })
 
   it("cannot widen a caller capability envelope through a nested flow", () => {
@@ -334,6 +364,73 @@ describe("Graph", () => {
       from: "root.andThen",
       path: ["tests"]
     })
+  })
+
+  it("rejects iteration of a symbolic list instead of silently treating it as empty", () => {
+    const list = Node.dynamic<ReadonlyArray<string>>({})
+    const builders: Array<(items: ReadonlyArray<string>) => Node.Any> = [
+      ([first]) => Node.succeed(first),
+      (items) => Node.succeed([...items]),
+      (items) => {
+        for (const item of items) return Node.succeed(item)
+        return Node.succeed("empty")
+      }
+    ]
+    for (const builder of builders) {
+      expect(() => Graph.build(Node.andThen(list, builder))).toThrow(
+        expect.objectContaining({ code: "invalid_continuation", member: "root.andThen" })
+      )
+    }
+    const read = Flow.make({ input: Schema.Unknown, body: () => Node.succeed("ok") })
+    const indexed = Graph.build(Node.andThen(list, (items) => read(items[0])))
+    const call = Graph.nodes(indexed).find((node) => node.id === "root.then")
+    expect(call?.keyMaterial.inputs).toContainEqual({ _tag: "Ref", from: "root.andThen", path: ["0"] })
+  })
+
+  it("orders work inside a composite continuation after its predecessor", () => {
+    const writer = (...writes: Array<string>) =>
+      Node.withEffects(Node.dynamic({}), effect({ writes, onConflict: "fail" }))
+    const called = Flow.make({ body: () => writer("out/b") })
+    const graph = Graph.build(Node.andThen(
+      writer("out/a", "out/b", "out/c"),
+      () =>
+        Node.all({
+          mapped: Node.map(writer("out/a"), () => "mapped"),
+          called: called(undefined),
+          chain: Node.andThen(writer("out/c"), writer("out/c"))
+        })
+    ))
+
+    expect(Graph.conflicts(graph)).toEqual([])
+    expect(Graph.diagnostics(graph)).toEqual([])
+    for (const suffix of ["mapped.map", "called.flow", "chain.andThen"]) {
+      const id = `root.then.all.${suffix}`
+      expect(Graph.edges(graph)).toContainEqual({ from: "root.andThen", to: id, reason: "continuation" })
+      expect(Graph.nodes(graph).find((node) => node.id === id)?.keyMaterial.inputs)
+        .toContainEqual({ _tag: "Pending", from: "root.andThen" })
+    }
+  })
+
+  it("keeps every lane merge and its consumers in dependency order", () => {
+    const write = (onConflict: "serialize" | "lane") =>
+      Node.withEffects(Node.dynamic({}), effect({ writes: ["out/result"], onConflict }))
+    for (
+      const graph of [
+        Graph.build(Node.all({ a: write("serialize"), b: write("serialize"), c: write("lane") })),
+        Graph.build(Node.all({
+          chain: Node.andThen(write("lane"), write("serialize")),
+          other: write("serialize")
+        }))
+      ]
+    ) {
+      const order = keyMaterial(graph).map((entry) => entry.nodeId)
+      expect(order).toContain("lane.merge.0")
+      expect(order).toHaveLength(Graph.nodes(graph).length)
+      expect(Graph.nodes(graph)[0]?.dependencies).toContain("lane.merge.0")
+      for (const edge of Graph.edges(graph)) {
+        expect(order.indexOf(edge.from)).toBeLessThan(order.indexOf(edge.to))
+      }
+    }
   })
 
   it("does not report already-sequenced writers as conflicts", () => {

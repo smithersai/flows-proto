@@ -18,7 +18,7 @@ The root entry point exports these namespaces; each is also importable from `@sm
 | `Graph`       | `AnnotationsProjection`, `GraphNode`, `Edge`, `Conflict`, `EffectEntry`, `PlacementEntry`, `LayerRequest`, `BuildOptions`, `GraphBuildErrorCode`, `GraphBuildError`, `Graph`, `build`, `nodes`, `edges`, `effects`, `placements`, `conflicts`, `diagnostics`, `keyMaterial` | Builds and inspects closure-free graph topology and execution metadata.            |
 | `KeyMaterial` | `InputRef`, `KeyMaterial`, `Entry`                                                                                                                                                                                                                                          | Defines the stable key projection emitted from a built graph.                      |
 | `Markdown`    | `MarkdownFrontmatter`, `SkillDocument`, `MarkdownErrorCode`, `MarkdownError`, `lowerMarkdown`, `parseSkill`, `lowerSkill`                                                                                                                                                   | Parses and lowers Markdown and Agent Skills declarations to core flows.            |
-| `Node`        | `dynamic`, `TypeId`, `Ast`, `Node`, `Any`, `Success`, `Error`, `DynamicOptions`, `NodeBuildErrorCode`, `NodeBuildError`, `isNode`, `succeed`, `all`, `map`, `andThen`, `within`, `lane`, `withEffects`                                                                      | Constructs the inert, pipeable plan AST.                                           |
+| `Node`        | `dynamic`, `TypeId`, `Ast`, `Node`, `Any`, `Success`, `Error`, `DynamicOptions`, `NodeBuildErrorCode`, `NodeBuildError`, `isNode`, `capture`, `succeed`, `all`, `map`, `andThen`, `within`, `lane`, `withEffects`                                                           | Constructs the inert, pipeable plan AST.                                           |
 | `Placement`   | `Options`, `Placement`, `local`, `client`, `sandbox`, `remote`                                                                                                                                                                                                              | Creates serializable host-placement declarations.                                  |
 
 ```ts
@@ -34,5 +34,9 @@ const greeting = Flow.make({
 
 const graph = Graph.build(greeting, { name: "world" })
 ```
+
+During planning, `Node.andThen` builders receive symbolic values. Use an index such as `items[0]` to reference a list element. Destructuring a list, spreading it into an array or using `for...of` throws `NodeBuildError` because the length is unknown.
+
+`Node.all` member names occupy a single graph ID segment. Within a name, `%` becomes `%25` and `.` becomes `%2E`.
 
 `@smthrs/core/package.json` is also exported. `internal/*` and nested `*/index` subpaths are not public.

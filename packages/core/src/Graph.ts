@@ -276,6 +276,15 @@ const plannedValue = (from: string, path: ReadonlyArray<string> = []): unknown =
       if (key === PlannedValueTypeId) return { from, path }
       if (key === Symbol.toPrimitive) return () => `[planned:${path.join(".")}]`
       if (key === "then") return undefined
+      if (key === Symbol.iterator) {
+        return () => {
+          throw new Node.NodeBuildError({
+            code: "invalid_continuation",
+            member: from,
+            message: `Cannot iterate the planned value from "${from}". Read elements by index instead.`
+          })
+        }
+      }
       return plannedValue(from, [...path, String(key)])
     },
     apply: () => plannedValue(from, path)
@@ -390,6 +399,9 @@ const declarationBody = (
   }
 }
 
+// A member name occupies one structural segment, including when it contains dots.
+const memberSegment = (name: string): string => name.replaceAll("%", "%25").replaceAll(".", "%2E")
+
 const strategy = (left: Effects.Declaration, right: Effects.Declaration): Conflict["strategy"] => {
   if (left.onConflict === "fail" || right.onConflict === "fail") return "fail"
   if (left.onConflict === "lane" || right.onConflict === "lane") return "lane"
@@ -418,6 +430,13 @@ export const build = (
 
   const resolveLayers = (request: LayerRequest): ReadonlyArray<string> =>
     [...new Set(options.resolveLayers?.(request) ?? [])].sort()
+
+  const checkEnvelope = (envelope: Effects.Declaration, declaration: Effects.Declaration): void => {
+    const narrowed = Effects.narrow(envelope, declaration)
+    if (!narrowed.ok) {
+      observedDiagnostics.push(new GraphBuildError({ code: narrowed.code, paths: [...narrowed.paths] }))
+    }
+  }
 
   const visit = (
     ast: NodeAst,
@@ -468,6 +487,8 @@ export const build = (
 
     const narrowedEnvelope = declaredEffects ?? envelope
     const childAnnotations = withoutEffects(annotations)
+    // Composite nodes complete after their children. Gate the work inside
+    // each continuation as well as the continuation's result.
     switch (ast._tag) {
       case "Succeed":
         break
@@ -475,10 +496,12 @@ export const build = (
         for (const key of Object.keys(ast.nodes)) {
           const child = visit(
             ast.nodes[key]!,
-            `${id}.all.${key}`,
+            `${id}.all.${memberSegment(key)}`,
             childAnnotations,
             normalizedCapabilities,
-            narrowedEnvelope
+            narrowedEnvelope,
+            noInput,
+            prerequisites
           )
           depend(child.id, "value")
         }
@@ -490,7 +513,9 @@ export const build = (
           `${id}.map`,
           childAnnotations,
           normalizedCapabilities,
-          narrowedEnvelope
+          narrowedEnvelope,
+          noInput,
+          prerequisites
         )
         depend(first.id, "value")
         break
@@ -501,7 +526,9 @@ export const build = (
           `${id}.andThen`,
           childAnnotations,
           normalizedCapabilities,
-          narrowedEnvelope
+          narrowedEnvelope,
+          noInput,
+          prerequisites
         )
         const next = ast.next ?? (() => {
           const continuation = internal.operation(ast)
@@ -546,7 +573,8 @@ export const build = (
             flowAnnotations,
             normalizedCapabilities.filter((capability) => flow.capabilities.includes(capability)),
             flow.effects ?? narrowedEnvelope,
-            ast.input
+            ast.input,
+            prerequisites
           )
           depend(child.id, "value")
         }
@@ -555,10 +583,11 @@ export const build = (
     }
 
     if (envelope !== undefined && declaredEffects !== undefined) {
-      const narrowed = Effects.narrow(envelope, declaredEffects)
-      if (!narrowed.ok) {
-        observedDiagnostics.push(new GraphBuildError({ code: narrowed.code, paths: [...narrowed.paths] }))
-      }
+      checkEnvelope(envelope, declaredEffects)
+    }
+    if (projection.effects !== undefined && flow?.effects !== undefined) {
+      // A call-site annotation bounds the callee's own declaration.
+      checkEnvelope(projection.effects, flow.effects)
     }
 
     const inputs: Array<KeyMaterial.InputRef> = []
@@ -637,15 +666,17 @@ export const build = (
     }
   }
   const reachable = (from: string, to: string): boolean => {
-    const pending = [from]
+    // Follow the incoming edges already indexed on each node. Scanning all
+    // edges per hop is especially costly when many lanes share a writer.
+    const pending = [to]
     const seen = new Set<string>()
     while (pending.length > 0) {
       const current = pending.pop()!
-      if (current === to) return true
+      if (current === from) return true
       if (seen.has(current)) continue
       seen.add(current)
-      for (const edge of observedEdges) {
-        if (edge.from === current) pending.push(edge.to)
+      for (const dependency of nodeById.get(current)!.dependencies) {
+        pending.push(dependency)
       }
     }
     return false
@@ -765,7 +796,11 @@ export const build = (
     )
     for (const consumerId of consumers) {
       const consumer = nodeById.get(consumerId)
-      if (consumer !== undefined) addDependency(consumer, mergeId, "lane-merge")
+      // Serial conflicts or earlier merges may put this consumer upstream
+      // of a writer. Waiting for its merge would introduce a cycle.
+      if (consumer !== undefined && !reachable(consumerId, mergeId)) {
+        addDependency(consumer, mergeId, "lane-merge")
+      }
     }
     conflicts[laneConflict.conflictIndex] = {
       ...conflicts[laneConflict.conflictIndex]!,
