@@ -15,6 +15,12 @@ smthrs graph //packages/... --mermaid
 `install` executes the `smthrs` package's Install Flow with the pnpm layer.
 `build`, `test`, `lint`, `query`, and `graph` evaluate and print plans only.
 
+## Build stamps
+
+The executor expands stamp tokens in command arguments just before launch.
+It inserts each value literally. Dollar signs and text that looks like a
+second stamp inside a value pass through unchanged.
+
 ## Cache directory
 
 Every command takes `--cache-dir`, a workspace-relative directory holding the

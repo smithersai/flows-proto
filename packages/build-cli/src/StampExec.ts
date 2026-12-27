@@ -41,15 +41,18 @@ const expression = /\{smthrs:stamp:([A-Za-z0-9_-]+)\}/g
 export const resolveArgv = async (root: string, argv: ReadonlyArray<string>): Promise<Array<string>> => {
   const resolved: Array<string> = []
   for (const arg of argv) {
-    let text = arg
+    // Slice the original so dollar sequences and stamp-like values stay literal.
+    let text = ""
+    let offset = 0
     for (const match of arg.matchAll(expression)) {
       const payload = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8")) as {
         readonly name: string
         readonly value: { readonly _tag?: unknown; readonly name?: unknown; readonly env?: unknown } | string
       }
-      text = text.replace(match[0], await stampValue(root, payload.value))
+      text += arg.slice(offset, match.index) + await stampValue(root, payload.value)
+      offset = match.index + match[0].length
     }
-    resolved.push(text)
+    resolved.push(text + arg.slice(offset))
   }
   return resolved
 }
