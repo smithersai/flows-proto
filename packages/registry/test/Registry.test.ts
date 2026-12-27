@@ -232,87 +232,55 @@ describe("Registry", () => {
     expect(error.cause).toMatchObject({ _tag: "PlatformError" })
   })
 
-  it("refreshes all sources atomically for same-session rediscovery", async () => {
-    const before = new FlowDescriptor({
-      name: "before",
-      description: "Present before refresh.",
-      body: new BodyRefMarkdown({
-        path: `${fixtures}/before.md`,
-        baseDirectory: fixtures
-      }),
-      input: new SchemaRefMarkdownArgs({}),
-      output: new SchemaRefMarkdownOutput({}),
-      model: Option.none(),
-      flows: [],
-      capabilities: [],
-      effects: {
-        reads: [],
-        writes: [],
-        mode: "hermetic",
-        onConflict: "serialize",
-        tier: "sealed"
-      },
-      placement: Option.none(),
-      modelInvocable: true,
-      path: `${fixtures}/before.md`,
-      frontmatter: {},
-      provenance: new Provenance({ source: "test", root: fixtures })
-    })
-    const after = new FlowDescriptor({
-      name: "after",
-      description: "Present after refresh.",
-      body: new BodyRefMarkdown({
-        path: `${fixtures}/after.md`,
-        baseDirectory: fixtures
-      }),
-      input: new SchemaRefMarkdownArgs({}),
-      output: new SchemaRefMarkdownOutput({}),
-      model: Option.none(),
-      flows: [],
-      capabilities: [],
-      effects: {
-        reads: [],
-        writes: [],
-        mode: "hermetic",
-        onConflict: "serialize",
-        tier: "sealed"
-      },
-      placement: Option.none(),
-      modelInvocable: true,
-      path: `${fixtures}/after.md`,
-      frontmatter: {},
-      provenance: new Provenance({ source: "test", root: fixtures })
-    })
-    let scans = 0
+  it.each(["project", "foreign"])("keeps every snapshot projection when %s fails during refresh", async (failed) => {
+    const after = descriptor("after")
+    const hidden = descriptor("hidden", { modelInvocable: false })
+    const duplicate = descriptor("after", { path: `${fixtures}/duplicate.md` })
+    let phase = "initial"
     const discovery = Discovery.makeNoop({
-      scan: () => {
-        scans++
-        return scans <= 2
-          ? Effect.succeed(new SourceScan({ entries: scans === 1 ? [before] : [after], warnings: [] }))
-          : Effect.fail(discoveryError({ code: "read_failed", method: "scan" }))
+      scan: ({ source }) => {
+        if (phase === "failing" && source === failed) {
+          return Effect.fail(discoveryError({ code: "read_failed", method: "scan" }))
+        }
+        const entries = phase === "published"
+          ? source === "project" ? [after] : [duplicate, hidden]
+          : source === "project"
+          ? [descriptor(phase)]
+          : []
+        return Effect.succeed(new SourceScan({ entries, warnings: [] }))
       }
     })
 
-    const result = await Effect.runPromise(
+    await Effect.runPromise(
       Effect.gen(function*() {
         const registry = yield* Registry.Registry
-        const initial = yield* registry.list()
+        expect((yield* registry.list()).map((entry) => entry.name)).toEqual(["initial"])
+        phase = "published"
         yield* registry.refresh()
-        const refreshed = yield* registry.list()
-        const refreshError = yield* Effect.flip(registry.refresh())
-        const preserved = yield* registry.list()
-        return { initial, refreshed, refreshError, preserved }
+        expect(yield* registry.list()).toEqual([after, hidden])
+
+        // A late failure occurs after the first source has already produced a new entry.
+        phase = "failing"
+        const error = yield* Effect.flip(registry.refresh())
+        expect(error.code).toBe("read_failed")
+        expect(yield* registry.list()).toEqual([after, hidden])
+        expect(yield* registry.visible()).toEqual([after])
+        expect(yield* registry.get("after")).toEqual(after)
+        expect(yield* registry.getOption("hidden")).toEqual(Option.some(hidden))
+        expect(yield* registry.getOption("failing")).toEqual(Option.none())
+        expect(yield* registry.warnings()).toMatchObject([{ code: "duplicate_name", path: duplicate.path }])
+
+        phase = "recovered"
+        yield* registry.refresh()
+        expect((yield* registry.list()).map((entry) => entry.name)).toEqual(["recovered"])
+        expect(yield* registry.getOption("after")).toEqual(Option.none())
+        expect(yield* registry.warnings()).toEqual([])
       }).pipe(
-        Effect.provide(Registry.layer({ sources: [{ source: "test", root: fixtures, naming: "path" }] })),
+        Effect.provide(Registry.layer({ sources: [project, foreign] })),
         Effect.provide(Layer.succeed(Discovery.Discovery)(discovery)),
         Effect.provide(platformLayer)
       )
     )
-
-    expect(result.initial.map((entry) => entry.name)).toEqual(["before"])
-    expect(result.refreshed.map((entry) => entry.name)).toEqual(["after"])
-    expect(result.refreshError.code).toBe("read_failed")
-    expect(result.preserved.map((entry) => entry.name)).toEqual(["after"])
   })
 
   it("returns an optional lookup for a known and an unknown name", async () => {
