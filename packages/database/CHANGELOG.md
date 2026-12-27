@@ -22,6 +22,11 @@
 - The retry classifier follows `cause` chains, so a domain error wrapping a
   transient SQL failure keeps the outermost transaction replaying.
 
+### Fixed
+
+- `flows_db_write_retries` counts scheduled transaction replays. A terminal
+  failure such as a SQLite constraint violation leaves the counter unchanged.
+
 ## [0.1.0] - 2026-08-05
 
 ### Added

@@ -143,14 +143,14 @@ export const withWriteRetry = <A, E, R>(
       Effect.succeed(Duration.millis(Math.min(maxDelayMs, Duration.toMillis(duration))))
     ),
     Schedule.upTo({ times: maxAttempts - 1 }),
-    // The tap sits after `upTo`, so it fires once per step that actually
-    // schedules a replay and never for the exhausted attempt that surfaces
-    // the error instead.
+    // Filter before the metric tap. A terminal failure can reach a schedule
+    // step even though it will never replay the transaction.
+    Schedule.while(({ input }) => isRetryableWriteError(input)),
     Schedule.tap(() => Metric.update(DatabaseMetrics.writeRetries, 1))
   )
   const retryableEffect = Effect.catchCause(effect, (cause) => {
     const retryable = retryableFromCause(cause)
     return retryable === undefined ? Effect.failCause(cause) : Effect.fail(retryable)
   })
-  return Effect.retry(retryableEffect, { schedule, while: isRetryableWriteError })
+  return Effect.retry(retryableEffect, schedule)
 }

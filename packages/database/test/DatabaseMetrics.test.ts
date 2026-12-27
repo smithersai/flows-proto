@@ -74,4 +74,39 @@ describe("DatabaseMetrics", () => {
       const retries = yield* program
       expect(retries).toBe(0)
     }))
+
+  it.effect("counts only the two scheduled retries when three attempts all fail", () =>
+    Effect.gen(function*() {
+      const writer = DurableWriter.make(retrySql, { baseDelayMs: 1, maxDelayMs: 1, maxAttempts: 3 })
+      let attempts = 0
+      const before = yield* retryCount
+      const write = writer.write(
+        Effect.suspend(() => {
+          attempts += 1
+          return Effect.fail(sqliteError("SQLITE_BUSY"))
+        })
+      )
+      const fiber = yield* Effect.flip(write).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Effect.yieldNow
+      yield* TestClock.adjust("1 second")
+      expect(yield* Fiber.join(fiber)).toMatchObject({ code: "busy" })
+      expect(attempts).toBe(3)
+      expect(yield* retryCount).toBe(before + 2)
+    }).pipe(Effect.provide(TestClock.layer()), withMetrics))
+
+  it.effect("does not count a constraint failure as a scheduled retry", () =>
+    Effect.gen(function*() {
+      const writer = DurableWriter.make(retrySql, { maxAttempts: 3 })
+      let attempts = 0
+      const before = yield* retryCount
+      const failure = yield* Effect.flip(writer.write(
+        Effect.suspend(() => {
+          attempts += 1
+          return Effect.fail(sqliteError("SQLITE_CONSTRAINT"))
+        })
+      ))
+      expect(failure).toMatchObject({ code: "constraint" })
+      expect(attempts).toBe(1)
+      expect(yield* retryCount).toBe(before)
+    }).pipe(withMetrics))
 })
