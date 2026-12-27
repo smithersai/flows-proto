@@ -23,7 +23,16 @@ describe("journal migrations", () => {
     Effect.gen(function*() {
       yield* migrated(Effect.gen(function*() {
         yield* Migrations.run
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        yield* sql`
+          INSERT INTO flows_journal_events (
+            run_id, seq, event_id, source_id, source_seq, emitted_at_ms, event_type, payload_json, meta_json
+          ) VALUES ('run', 0, 'first', 'source', 0, 7, 'test', '{"value":1}', 'null')
+        `
+        const before = yield* sql`SELECT * FROM flows_journal_events WHERE event_id = 'first'`
+        expect(before).toHaveLength(1)
         yield* Migrations.run
+        expect(yield* sql`SELECT * FROM flows_journal_events WHERE event_id = 'first'`).toEqual(before)
       }))
     }))
 

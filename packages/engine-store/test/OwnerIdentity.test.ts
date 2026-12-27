@@ -69,4 +69,14 @@ describe("OwnerIdentity", () => {
 
       expect(owner).toEqual(pinned)
     }))
+
+  it.effect("preserves pid zero when issuing an owner id", () =>
+    Effect.gen(function*() {
+      const crypto = Crypto.make({
+        randomBytes: (length) => new Uint8Array(length),
+        digest: () => Effect.die("unused")
+      })
+      const owner = yield* OwnerIdentity.makeIncarnation(0, crypto).ownerId("zero-host")
+      expect(owner).toEqual({ hostId: "zero-host", pid: 0, nonce: "00000000-0000-4000-8000-000000000000" })
+    }))
 })

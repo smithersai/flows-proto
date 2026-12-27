@@ -18,6 +18,10 @@ describe("Ansi.colorSupport", () => {
     expect(Ansi.colorSupport({ FORCE_COLOR: "false" }, true)).toBe(false)
   })
 
+  it("honors forced colour on a pipe even when TERM is dumb", () => {
+    expect(Ansi.colorSupport({ FORCE_COLOR: "1", TERM: "dumb" }, false)).toBe(true)
+  })
+
   it("lets NO_COLOR win over FORCE_COLOR", () => {
     expect(Ansi.colorSupport({ NO_COLOR: "1", FORCE_COLOR: "1" }, true)).toBe(false)
   })
