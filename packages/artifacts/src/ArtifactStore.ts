@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Metric from "effect/Metric"
 import * as Option from "effect/Option"
+import * as PlatformError from "effect/PlatformError"
 import * as Random from "effect/Random"
 import * as Schema from "effect/Schema"
 import * as ArtifactStoreMetrics from "./ArtifactStoreMetrics.ts"
@@ -411,7 +412,8 @@ export const makeFileSystem = (fs: FileSystem.FileSystem, options: FileSystemOpt
             // git's freshen-versus-prune race; a failed freshen over a blob that
             // VANISHED — a sweep won it — falls through to the atomic rewrite
             // below, healing the address.
-            const now = yield* Clock.currentTimeMillis
+            // Node reads numeric utimes arguments as epoch seconds.
+            const now = new Date(yield* Clock.currentTimeMillis)
             const alive = yield* fs.utimes(blob.path, now, now).pipe(
               Effect.as(true),
               Effect.catch(() => fs.exists(blob.path).pipe(Effect.catch(() => Effect.succeed(true))))
@@ -459,7 +461,14 @@ export const makeFileSystem = (fs: FileSystem.FileSystem, options: FileSystemOpt
       if (!present) {
         return yield* Effect.fail(new ArtifactMissing({ code: "artifact_missing", digest }))
       }
-      const bytes = yield* fs.readFile(blob.path).pipe(Effect.mapError(hostFailure))
+      // A sweep can remove the blob after the existence check.
+      const bytes = yield* fs.readFile(blob.path).pipe(
+        Effect.mapError((cause) =>
+          cause instanceof PlatformError.PlatformError && cause.reason._tag === "NotFound"
+            ? new ArtifactMissing({ code: "artifact_missing", digest })
+            : hostFailure(cause)
+        )
+      )
       const measured = yield* measure(bytes)
       if (measured !== digest) {
         return yield* Effect.fail(
