@@ -70,6 +70,7 @@ export const occurrencesBetween = (
   to: Date,
   limit = Number.POSITIVE_INFINITY
 ): ReadonlyArray<Date> => {
+  if (limit <= 0) return []
   const occurrences: Array<Date> = []
   for (const occurrence of EffectCron.sequence(cron.value, from)) {
     if (occurrence.getTime() > to.getTime()) break

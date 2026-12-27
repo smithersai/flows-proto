@@ -23,6 +23,25 @@ describe("Cron", () => {
     ])
   })
 
+  it("agrees with an hourly UTC grid at interval and limit boundaries", async () => {
+    const cron = await Effect.runPromise(Cron.parse("0 * * * *", "UTC"))
+    const hour = 3_600_000
+    const midnight = Date.UTC(2026, 0, 1)
+    const grid = [0, 1, 2, 3, 4].map((n) => new Date(midnight + n * hour))
+    expect(Cron.occurrencesBetween(cron, new Date(midnight), new Date(midnight + hour), -1)).toEqual([])
+    for (const offset of [-1, 0, 1, 999]) {
+      const from = new Date(midnight + hour + offset)
+      for (const end of [-1, 0, 1, 999]) {
+        const to = new Date(midnight + 3 * hour + end)
+        const expected = grid.filter((at) => at > from && at <= to)
+        expect(Cron.previousAtOrBefore(cron, to)).toEqual(expected.at(-1))
+        for (const limit of [0, 1, 2, 3, 4]) {
+          expect(Cron.occurrencesBetween(cron, from, to, limit)).toEqual(expected.slice(0, limit))
+        }
+      }
+    }
+  })
+
   it("selects only occurrences within the requested interval", async () => {
     const cron = await Effect.runPromise(Cron.parse("0 * * * *", "UTC"))
     expect(Cron.occurrencesBetween(cron, new Date("2026-01-01T00:00:00.000Z"), new Date("2026-01-01T02:00:00.000Z")))
