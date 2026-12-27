@@ -65,9 +65,8 @@ describe("RemoteChildProcessSpawner", () => {
           })
       })
       const options = { cwd: "/workspace/a directory", env: { MODE: "test value", EMPTY: "" } }
-      yield* Effect.flatMap(ChildProcessSpawner, (spawner) =>
-        spawner.exitCode(ChildProcess.make("run", [], options))
-      ).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      yield* Effect.flatMap(ChildProcessSpawner, (spawner) => spawner.exitCode(ChildProcess.make("run", [], options)))
+        .pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
       expect(observed).toEqual([{ command: "run", options }])
     }))
 
