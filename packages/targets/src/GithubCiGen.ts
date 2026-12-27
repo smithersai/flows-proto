@@ -297,7 +297,7 @@ export const actions = {
   setupBun: "oven-sh/setup-bun@v2",
   setupPnpm: "pnpm/action-setup@v6",
   installTool: "taiki-e/install-action@v2",
-  mise: "jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db",
+  mise: "jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d",
   foundry: "foundry-rs/foundry-toolchain@v1",
   buildx: "docker/setup-buildx-action@v3",
   rustCache: "Swatinem/rust-cache@v2",

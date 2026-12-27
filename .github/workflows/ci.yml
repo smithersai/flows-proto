@@ -32,7 +32,7 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
         with:
           tool_versions: ripgrep 15.1.0
           cache: "false"
@@ -223,7 +223,7 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
         with:
           tool_versions: ripgrep 15.1.0
           cache: "false"
@@ -257,7 +257,7 @@ jobs:
       - name: Initialize colocated jj repository
         run: jj git init --colocate
       - name: Install ripgrep for native search conformance
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
         with:
           tool_versions: ripgrep 15.1.0
           cache: "false"
