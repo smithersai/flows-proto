@@ -126,8 +126,11 @@ export const defaults: ResolvedConfig = Object.freeze({
 })
 
 /** @private */
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
 
 /**
  * Deep-merges a partial configuration patch over a base configuration.
@@ -139,20 +142,51 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  * @since 0.1.0
  */
 export const merge = <A>(base: A, patch: unknown): A => {
-  if (patch === undefined) return base
-  if (!isPlainObject(base) || !isPlainObject(patch)) return patch as A
-  const result: Record<string, unknown> = { ...base }
-  for (const key of Object.keys(patch)) {
-    const next = patch[key]
-    if (next === undefined) continue
-    result[key] = isPlainObject(result[key]) && isPlainObject(next) ? merge(result[key], next) : next
+  // Reuse a result only when both sides of a cyclic merge are the same.
+  const pairs = new Map<object, Map<object, object>>()
+  const combine = (previous: unknown, next: unknown): unknown => {
+    if (!isPlainObject(previous) || !isPlainObject(next)) return next
+    const patches = pairs.get(previous) ?? new Map<object, object>()
+    const merged = patches.get(next)
+    if (merged !== undefined) return merged
+    const result: Record<string, unknown> = { ...previous }
+    pairs.set(previous, patches)
+    patches.set(next, result)
+    for (const [key, value] of Object.entries(next)) {
+      if (value !== undefined) result[key] = combine(result[key], value)
+    }
+    return result
   }
-  return result as A
+  return patch === undefined ? base : combine(base, patch) as A
+}
+
+// Copy containers at the resolution boundary. Explicit deepFreeze operates
+// in place. Both operations preserve shared references and terminate on cycles.
+const freezeContainers = <A>(input: A, copy: boolean): A => {
+  const seen = new Map<object, object>()
+  const visit = (value: unknown): unknown => {
+    if (!Array.isArray(value) && !isPlainObject(value)) return value
+    const known = seen.get(value)
+    if (known !== undefined) return known
+
+    const target: object = !copy
+      ? value
+      : Array.isArray(value)
+      ? new Array<unknown>(value.length)
+      : Object.create(Object.getPrototypeOf(value))
+    seen.set(value, target)
+    for (const [key, item] of Object.entries(value)) {
+      const frozen = visit(item)
+      if (copy) Object.defineProperty(target, key, { value: frozen, enumerable: true })
+    }
+    return Object.freeze(target)
+  }
+  return visit(input) as A
 }
 
 /**
- * Decodes a post-waterfall configuration, applies defaults, and deep-freezes
- * the result.
+ * Decodes a post-waterfall configuration, applies defaults, and freezes a
+ * snapshot of plain records and arrays. Opaque values retain their identity.
  *
  * @category constructors
  * @since 0.1.0
@@ -162,21 +196,19 @@ export const resolve = (config: FlowsConfig): Effect.Effect<ResolvedConfig, Plug
     Effect.mapError((cause) =>
       new PluginError({ code: "config_invalid", message: "post-waterfall config failed decoding", cause })
     ),
-    Effect.map((decoded) => {
-      const { plugins: _, ...resolved } = decoded
-      return deepFreeze(merge(defaults, resolved))
-    })
+    Effect.flatMap(({ plugins: _, ...resolved }) =>
+      Effect.try({
+        try: () => freezeContainers(merge(defaults, resolved), true),
+        catch: (cause) => new PluginError({ code: "config_invalid", message: "could not snapshot config", cause })
+      })
+    )
   )
 
 /**
- * Recursively freezes a value's own enumerable object properties.
+ * Freezes plain records and arrays in place through their enumerable string
+ * keys. Class instances and other opaque values are left untouched.
  *
  * @category utils
  * @since 0.1.0
  */
-export const deepFreeze = <A>(value: A): A => {
-  if (isPlainObject(value)) {
-    for (const key of Object.keys(value)) deepFreeze(value[key])
-  }
-  return typeof value === "object" && value !== null ? Object.freeze(value) : value
-}
+export const deepFreeze = <A>(value: A): A => freezeContainers(value, false)

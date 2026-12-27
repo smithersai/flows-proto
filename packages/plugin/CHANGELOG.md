@@ -9,6 +9,10 @@
 
 ### Fixed
 
+- Merge only plain configuration records. Dates, maps and class instances replace earlier values.
+- Snapshot and freeze records and arrays without freezing caller-owned configuration.
+  Preserve cycles and leave opaque runtime values unchanged.
+
 - Kept plugin-built sealed keys run-local while capability identity is
   unknown.
 - Trimmed the base hook catalog to the configuration lifecycle that the shared

@@ -111,6 +111,7 @@ describe("Kernel.make", () => {
     // survive decode/defaults/freeze so configResolved (and the plugin
     // itself) can read it back.
     const captured: Array<ResolvedConfig> = []
+    const otherNamespace = { flag: true }
     const kernel = await run(Kernel.make(
       [
         {
@@ -121,10 +122,12 @@ describe("Kernel.make", () => {
           }
         }
       ],
-      { engine: { maxConcurrency: 2 }, otherNamespace: { flag: true } }
+      { engine: { maxConcurrency: 2 }, otherNamespace }
     ))
     expect(kernel.config["myPlugin"]).toEqual({ endpoint: "https://example.test" })
     expect(kernel.config["otherNamespace"]).toEqual({ flag: true })
+    expect(kernel.config["otherNamespace"]).not.toBe(otherNamespace)
+    expect(Object.isFrozen(otherNamespace)).toBe(false)
     expect(Object.isFrozen(kernel.config["myPlugin"])).toBe(true)
     expect(captured[0]?.["myPlugin"]).toEqual({ endpoint: "https://example.test" })
     // known namespaces still decode and default
