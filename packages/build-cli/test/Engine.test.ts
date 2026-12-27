@@ -32,6 +32,18 @@ describe("install engine boundary", () => {
     expect(environment).toEqual({ Path: "C:\\Windows" })
   })
 
+  it("omits Windows x86 program folder aliases without forwarding non-portable names", () => {
+    const source = {
+      Path: "bin",
+      "ProgramFiles(x86)": "apps",
+      "CommonProgramFiles(x86)": "shared",
+      smithers_cache_token: "secret"
+    }
+    expect(packageManagerEnvironment(source, [], true)).toEqual({ Path: "bin" })
+    expect(() => packageManagerEnvironment(source, [], false)).toThrow("non-portable name")
+    expect(() => packageManagerEnvironment({ "CUSTOM(VAR)": "other" }, [], true)).toThrow("non-portable name")
+  })
+
   it("rejects malformed sensitive-name declarations", () => {
     expect(() => packageManagerEnvironment({}, ["BAD-NAME"])).toThrow("invalid environment name")
     expect(() => packageManagerEnvironment({}, Array.from({ length: 65 }, () => "TOKEN")))

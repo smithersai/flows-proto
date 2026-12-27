@@ -139,6 +139,8 @@ export const packageManagerEnvironment = (
   const seen = new Set<string>()
   let bytes = 0
   for (const key of keys) {
+    // Standard Windows folder aliases are not portable child environment names.
+    if (windows && typeof key === "string" && /^(?:Common)?ProgramFiles\(x86\)$/i.test(key)) continue
     if (typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
       throw new TypeError("environment source contains a non-portable name")
     }
