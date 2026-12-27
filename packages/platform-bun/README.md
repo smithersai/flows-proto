@@ -3,8 +3,15 @@
 The Bun Host bundle for `flows`.
 
 The host combines a filesystem, paths, child processes, an HTTP client and
-the Bun adapter from `@smthrs/jj`. To try it without changing files, read the
-size of the package manifest from the package directory.
+the Bun adapter from `@smthrs/jj`. The root module loads the required
+`@effect/platform-bun` peer even under Node. Install it with the host.
+
+```sh
+npm install @smthrs/platform-bun @effect/platform-bun@4.0.0-rc.108 effect@4.0.0-rc.108
+```
+
+To try it without changing files, read the size of the package manifest
+from the package directory.
 
 ```ts
 import { BunHost } from "@smthrs/platform-bun"
