@@ -369,13 +369,61 @@ fn workspace_add_and_forget() {
     ops::workspace_forget(&root, "nonexistent").unwrap();
 }
 
+// A snapshot opens a fresh working copy. Its parent is the commit whose
+// change ID snapshot returned, even after the caller edits the files again.
+fn closed_commit(root: &Path) -> jj_lib::commit::Commit {
+    use jj_lib::config::StackedConfig;
+    use jj_lib::default_backend_factories::default_backend_factories;
+    use jj_lib::default_backend_factories::default_working_copy_factories;
+    use jj_lib::repo::Repo as _;
+    use jj_lib::settings::UserSettings;
+    use jj_lib::workspace::Workspace;
+    use pollster::FutureExt as _;
+
+    let settings = UserSettings::from_config(StackedConfig::with_defaults()).unwrap();
+    let workspace = Workspace::load(
+        &settings,
+        root,
+        &default_backend_factories(),
+        &default_working_copy_factories(),
+    )
+    .unwrap();
+    let repo = workspace.repo_loader().load_at_head().block_on().unwrap();
+    let id = repo
+        .view()
+        .get_wc_commit_id(workspace.workspace_name())
+        .unwrap();
+    let wc = repo.store().get_commit(id).unwrap();
+    let [parent] = wc.parent_ids() else {
+        panic!("expected a single snapshot parent");
+    };
+    repo.store().get_commit(parent).unwrap()
+}
+
+#[test]
+fn diff_and_restore_accept_full_commit_id() {
+    use jj_lib::object_id::ObjectId as _;
+
+    let (_temp, root) = temp_root();
+    write(&root, "a.txt", "first\n");
+    let change_id = ops::snapshot(&root, None).unwrap();
+    let commit_hex = closed_commit(&root).id().hex();
+
+    write(&root, "a.txt", "second\n");
+    let later = ops::snapshot(&root, None).unwrap();
+    let expected = ops::diff(&root, &change_id, &later).unwrap();
+    assert!(expected.contains("-first\n+second"), "{expected}");
+    assert_eq!(ops::diff(&root, &commit_hex, &later).unwrap(), expected);
+    ops::restore(&root, &commit_hex).unwrap();
+    assert_eq!(read(&root, "a.txt"), "first\n");
+}
+
 #[test]
 fn snapshot_sets_description_on_closed_change() {
     let (_temp, root) = temp_root();
     write(&root, "a.txt", "alpha\n");
     let s1 = ops::snapshot(&root, Some("the message")).unwrap();
-    // No direct description accessor in the contract; prove it via restore:
-    // the described change resolves and restores, i.e. it was committed.
+    assert_eq!(closed_commit(&root).description(), "the message");
     write(&root, "a.txt", "changed\n");
     ops::restore(&root, &s1).unwrap();
     assert_eq!(read(&root, "a.txt"), "alpha\n");
