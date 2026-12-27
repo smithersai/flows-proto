@@ -59,4 +59,21 @@ describe("R2 content store", () => {
     expect(puts[1]?.onlyIf).toBeUndefined()
     expect(Array.from(puts[1]?.sha256 as Uint8Array)).toEqual(Array.from(new Uint8Array(digestBytes(digest))))
   })
+
+  it("streams a checksum-verified object body unchanged", async () => {
+    const digest = digestOf("artifact")
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("arti"))
+        controller.enqueue(new TextEncoder().encode("fact"))
+        controller.close()
+      }
+    })
+    const verified = object(digest, { checksum: digestBytes(digest), body })
+    const bucket = { get: async () => verified } as unknown as R2Bucket
+
+    const result = await makeContentStore(bucket).get(digest)
+    expect(result?.body).toBe(body)
+    await expect(new Response(result?.body).text()).resolves.toBe("artifact")
+  })
 })

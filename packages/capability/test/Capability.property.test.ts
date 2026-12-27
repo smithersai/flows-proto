@@ -331,6 +331,23 @@ describe("Capability properties", () => {
     expect(applicable).toBeGreaterThan(0)
   })
 
+  it("proven subsumption is transitive across action families and recursive resource prefixes", () => {
+    const segment = FastCheck.string({ unit: FastCheck.constantFrom("a", "b", "Z", "0", "_"), minLength: 1, maxLength: 8 })
+    FastCheck.assert(
+      FastCheck.property(segment, segment, segment, (root, child, leaf) => {
+        const broad = pattern("*", `${root}/**`)
+        const family = pattern("fs:*", `${root}/${child}/**`)
+        const exact = pattern("fs:read", `${root}/${child}/${leaf}`)
+
+        expect(Capability.subsumes(broad, family)).toBe(true)
+        expect(Capability.subsumes(family, exact)).toBe(true)
+        expect(Capability.subsumes(broad, exact)).toBe(true)
+        expect(Capability.subsumes(broad, pattern("fs:read", `${root}x/${child}/${leaf}`))).toBe(false)
+      }),
+      params
+    )
+  })
+
   it("parse never throws on hostile strings and format(parse(s)) reproduces s exactly on success", () => {
     const hostile = FastCheck.oneof(
       FastCheck.string({ unit: "binary", maxLength: 48 }),

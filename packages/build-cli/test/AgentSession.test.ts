@@ -649,6 +649,17 @@ describe("agent resolution", () => {
     expect(AgentSession.agentIdentityOf(both)).toBe("codex:gpt-5.6-sol|claude:claude-luna-1")
   })
 
+  it("terminates a recursive pool and keeps each concrete member in first-visit order", () => {
+    const recursive = AgentTarget.Agents({
+      default: AgentTarget.Pool(["sol", "nested", "sol"]),
+      nested: AgentTarget.Pool(["default", "luna", "sol"]),
+      sol: AgentTarget.Codex({ model: "gpt-5.6-sol" }),
+      luna: AgentTarget.ClaudeCode({ model: "claude-luna-1" })
+    })
+    const resolved = AgentSession.resolveAgents(recursive, undefined)
+    expect(resolved.map((agent) => agent.name)).toEqual(["sol", "luna"])
+  })
+
   it("refuses an unknown name and a pool that resolves to nothing", () => {
     expect(() => AgentSession.resolveAgents(agents, { _tag: "AgentRef", name: "nope" })).toThrow(
       /names no declared workspace agent/
