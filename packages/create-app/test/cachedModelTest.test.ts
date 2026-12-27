@@ -237,6 +237,29 @@ describe("refusals", () => {
     }
   })
 
+  it("keeps the previous fixture if the payload fails before the first call", async () => {
+    const path = join(dir, "previous.json")
+    writeFileSync(path, "previous recording\n")
+    process.env["SMTHRS_RECORD"] = "1"
+    try {
+      await expect(
+        runCachedModelTest("failed recording", {
+          fixture: pathToFileURL(path),
+          flow: "echo",
+          get payload(): never {
+            throw new Error("cannot read payload")
+          },
+          live: scripted,
+          routes: async () => routed,
+          expect: expectAnswer
+        })
+      ).rejects.toThrow("cannot read payload")
+    } finally {
+      delete process.env["SMTHRS_RECORD"]
+    }
+    expect(readFileSync(path, "utf8")).toBe("previous recording\n")
+  })
+
   it("names the flows a supplied routes loader returned", async () => {
     await expect(
       runCachedModelTest("wrong id", {

@@ -3,7 +3,7 @@
  *
  * It does two things. It regenerates `routes.gen.ts` and `routes.ui.gen.ts`
  * when the config resolves and whenever a routed file appears or disappears,
- * so the tables are never stale in dev. And it serves the brand declared in
+ * reporting errors to the dev logger. It also serves the brand declared in
  * `PACKAGE.ts` as two virtual modules: `virtual:smthrs-app/brand.css` for the
  * CSS custom properties, and `virtual:smthrs-app/manifest` for the shell.
  *
@@ -135,6 +135,9 @@ export interface CreateAppPluginOptions {
 
 /** The slice of `ViteDevServer` the plugin watches. */
 interface WatchedServer {
+  readonly config?: {
+    readonly logger: { readonly error: (message: string) => void }
+  }
   readonly watcher: {
     readonly on: (event: "add" | "unlink", listener: (file: string) => void) => unknown
   }
@@ -195,8 +198,15 @@ export const createApp = (options: CreateAppPluginOptions = {}): CreateAppPlugin
       regenerate()
     },
     configureServer(server: WatchedServer): void {
+      const logger = server.config?.logger ?? { error: process.emitWarning }
       const onChange = (file: string): void => {
-        if (isRouted(file)) regenerate()
+        if (!isRouted(file.replaceAll("\\", "/"))) return
+        try {
+          regenerate()
+        } catch (cause) {
+          // A transient invalid tree must not take down the watcher.
+          logger.error(`smthrs-create-app: route tables not regenerated: ${String(cause)}`)
+        }
       }
       server.watcher.on("add", onChange)
       server.watcher.on("unlink", onChange)
