@@ -25,7 +25,8 @@ import { APP_API_VERSION, APP_BOOTSTRAP_PATH } from "smithers-shared/AppBootstra
 import { AgentRuntimeContextSchema, composeAgentInstructions } from "smithers-shared/AgentContext"
 import { browserFetch, browserFetchResponseBody, resolveHostOverHttps } from "smithers-shared/BrowserFetch"
 import type { StartAgentTurnRequest } from "smithers-shared/NativeAgent"
-import { appendClientError, ClientErrorLog, readClientErrors } from "./clientErrorLog"
+import { readAdminObject, AdminReadError } from "./adminRead"
+import { appendClientError, ClientErrorLog, readClientErrors, sanitizeClientError } from "./clientErrorLog"
 import type { ClientErrorNamespace } from "./clientErrorLog"
 import {
   ALLOWED_GATEWAY_METHODS,
@@ -1528,24 +1529,13 @@ const readServiceHealth = async (
   if (base === undefined || base === "") {
     return { name, status: "unconfigured", detail: `${envName} is unset on this deployment.` }
   }
-  let response: Response
+  let body: Record<string, unknown>
   try {
-    response = await withDeadline(name, (signal) => fetch(new URL("/healthz", base).toString(), { signal }))
+    body = await readAdminObject((signal) => fetch(new URL("/healthz", base).toString(), { signal }))
   } catch (error) {
-    return {
-      name,
-      status: "failed",
-      detail: error instanceof UpstreamTimeoutError
-        ? `healthz did not answer within ${Math.round(UPSTREAM_TIMEOUT_MS / 1000)}s.`
-        : `unreachable: ${error instanceof Error ? error.message : "unknown error"}`
-    }
+    const detail = error instanceof AdminReadError ? `healthz ${error.message}` : "healthz unreachable."
+    return { name, status: "failed", detail }
   }
-  if (!response.ok) {
-    await response.body?.cancel()
-    return { name, status: "failed", detail: `healthz answered HTTP ${response.status}.` }
-  }
-  const body = (await response.json().catch(() => undefined)) as Record<string, unknown> | undefined
-  if (body === undefined) return { name, status: "failed", detail: "healthz did not return JSON." }
   if (body.ok !== true) return { name, status: "failed", detail: "healthz reported not ok." }
   return { name, status: "ok", detail: summarize(body) }
 }
@@ -1600,32 +1590,24 @@ const handleAdminHealth = async (env: WorkerEnv, proxyOrigin: string): Promise<R
     try {
       // Billing refuses a request that carries no Origin, so the read states
       // this Worker's own — the same seam discipline as the billing proxy.
-      const balance = await withDeadline(
-        "billing",
-        (signal) =>
-          fetch(new URL("/api/billing/balance", billingBase).toString(), {
-            headers: { authorization: `Bearer ${bearer}`, origin: proxyOrigin },
-            signal
-          })
+      const body = await readAdminObject((signal) =>
+        fetch(new URL("/api/billing/balance", billingBase).toString(), {
+          headers: { authorization: `Bearer ${bearer}`, origin: proxyOrigin },
+          signal
+        })
       )
-      if (balance.ok) {
-        const body = (await balance.json()) as {
-          balance?: { chargeCount?: unknown; lifetimeChargedUsd?: unknown }
+      const balance = body.balance as { chargeCount?: unknown; lifetimeChargedUsd?: unknown } | undefined
+      if (
+        typeof balance?.chargeCount === "number" &&
+        typeof balance.lifetimeChargedUsd === "string"
+      ) {
+        charges = {
+          chargeCount: balance.chargeCount,
+          lifetimeChargedUsd: balance.lifetimeChargedUsd,
+          scope: "deployment-account",
+          scopeDetail:
+            "charge rows on the deployment's own billing account. Signed-in users' turns meter onto their own accounts, so this is not a fleet total and it is not a turn count."
         }
-        if (
-          typeof body.balance?.chargeCount === "number" &&
-          typeof body.balance.lifetimeChargedUsd === "string"
-        ) {
-          charges = {
-            chargeCount: body.balance.chargeCount,
-            lifetimeChargedUsd: body.balance.lifetimeChargedUsd,
-            scope: "deployment-account",
-            scopeDetail:
-              "charge rows on the deployment's own billing account. Signed-in users' turns meter onto their own accounts, so this is not a fleet total and it is not a turn count."
-          }
-        }
-      } else {
-        await balance.body?.cancel()
       }
     } catch {
       // charges stays null — the card says "no charge read" rather than inventing one.
@@ -1638,15 +1620,13 @@ const handleAdminHealth = async (env: WorkerEnv, proxyOrigin: string): Promise<R
   const identityAdmin = env.IDENTITY_ADMIN_TOKEN?.trim()
   if (identityBase !== undefined && identityBase !== "" && identityAdmin !== undefined && identityAdmin !== "") {
     try {
-      const queue = await fetch(new URL("/api/identity/admin/requests", identityBase).toString(), {
-        headers: { "x-smithers-admin-token": identityAdmin }
-      })
-      if (queue.ok) {
-        const body = (await queue.json()) as { requests?: unknown }
-        if (Array.isArray(body.requests)) queueDepth = body.requests.length
-      } else {
-        await queue.body?.cancel()
-      }
+      const body = await readAdminObject((signal) =>
+        fetch(new URL("/api/identity/admin/requests", identityBase).toString(), {
+          headers: { "x-smithers-admin-token": identityAdmin },
+          signal
+        })
+      )
+      if (Array.isArray(body.requests)) queueDepth = body.requests.length
     } catch {
       // queueDepth stays null — honest absence, not a zero.
     }
@@ -1791,7 +1771,10 @@ const handleAdmin = async (request: Request, env: WorkerEnv, url: URL): Promise<
   if (url.pathname === ADMIN_ERRORS_PATH && request.method === "GET") {
     const asked = Number(url.searchParams.get("limit") ?? "")
     const limit = Number.isInteger(asked) && asked > 0 ? asked : undefined
-    const log = await readClientErrors(env.CLIENT_ERRORS, limit)
+    const log = await readClientErrors(env.CLIENT_ERRORS, limit).catch(() => undefined)
+    if (log === undefined) {
+      return json(503, { status: "error", message: "The client error log is unavailable." })
+    }
     return json(200, {
       status: "ok",
       total: log.total,
@@ -2291,11 +2274,7 @@ const platformFailureMessage = (status: number, body: string): string => {
   return `Smithers Cloud refused that request (HTTP ${status}).`
 }
 
-/*
- * Frontend error ingest (multi's /api/client-errors, minimal form): bounded
- * body, per-isolate rate limit, logged to the worker tail — enough to stop
- * flying blind on client crashes in the alpha without storing anything.
- */
+// Only a fixed event reaches the tail. The admin-only ring holds sanitized details.
 const CLIENT_ERRORS_PATH = "/api/client-errors"
 const CLIENT_ERROR_MAX_BODY = 16 * 1024
 const CLIENT_ERROR_WINDOW_MS = 60_000
@@ -2315,25 +2294,9 @@ const handleClientError = async (request: Request, env: WorkerEnv): Promise<Resp
   if (body.byteLength > CLIENT_ERROR_MAX_BODY) {
     return json(413, { status: "error", message: "Error report too large." })
   }
-  const text = new TextDecoder().decode(body)
-  console.error("client-error:", text)
-  // console.error alone lives exactly as long as someone is tailing. The log
-  // is what makes an alpha user's crash readable afterwards, through
-  // GET /api/admin/errors; it is bounded and it never fails the report.
-  const referer = request.headers.get("referer")
-  const userAgent = request.headers.get("user-agent")
-  await appendClientError(env.CLIENT_ERRORS, {
-    at: new Date(now).toISOString(),
-    ...(referer === null ? {} : { page: referer }),
-    ...(userAgent === null ? {} : { userAgent }),
-    report: ((): unknown => {
-      try {
-        return JSON.parse(text)
-      } catch {
-        return text
-      }
-    })()
-  })
+  const record = sanitizeClientError(new TextDecoder().decode(body), request.headers, now)
+  console.error("client-error: received")
+  await appendClientError(env.CLIENT_ERRORS, record)
   return json(202, { status: "accepted" })
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { readAdminObject } from "./adminRead"
 import { AppBootstrapSchema } from "smithers-shared/AppBootstrap"
 import worker, { TurnCancelRegistry } from "./index"
 import type { TurnCancelNamespace, TurnCancelStorage, WorkerEnv } from "./index"
@@ -1557,6 +1558,46 @@ describe("the admin surface (non-enumerable)", () => {
         expect(body.charges).toBeNull()
       }
     )
+  })
+
+  test("a broken health response leaves other services readable", async () => {
+    await withMockedFetch(
+      (request) => {
+        const url = new URL(request.url)
+        if (url.pathname === "/api/identity/validate") return adminValidate.clone()
+        if (url.pathname === "/api/identity/admin/requests") {
+          return new Response("unavailable", { status: 503 })
+        }
+        if (url.pathname === "/api/billing/balance") return Response.json({ balance: null })
+        return Response.json(url.hostname === "identity.test" ? { ok: true } : null)
+      },
+      async () => {
+        const response = await worker.fetch(new Request("https://mvp.test/api/admin/health"), {
+          ...adminEnv(), BILLING_AUTH_TOKEN: "test-billing"
+        })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toMatchObject({
+          services: [{ name: "billing", status: "failed" }, { name: "identity", status: "ok" }],
+          queueDepth: null,
+          charges: null
+        })
+      }
+    )
+  })
+
+  test("the admin read deadline covers both stalled headers and a stalled JSON body", async () => {
+    for (const stall of ["headers", "body"]) {
+      let aborted = false
+      const read = readAdminObject(async (signal) => {
+        signal.addEventListener("abort", () => { aborted = true })
+        if (stall === "headers") return new Promise<Response>(() => {})
+        return new Response(new ReadableStream({ start(controller) {
+          signal.addEventListener("abort", () => controller.error(new Error("aborted")))
+        } }))
+      }, 5)
+      await expect(read).rejects.toThrow("read timed out")
+      expect(aborted).toBe(true)
+    }
   })
 
   test("an admin route without its admin token 501s honestly (never a silent forward)", async () => {

@@ -129,16 +129,23 @@ describe("the client-error log (Durable Object state)", () => {
     expect((await readClientErrors(logs)).reports.map((row) => row.report)).toEqual(["slow", "fast"])
   })
 
-  test("a failing log never fails the report", async () => {
-    const broken: ClientErrorNamespace = {
-      idFromName: (name) => name,
-      get: () => ({
-        fetch: async () => {
-          throw new Error("durable object unavailable")
-        }
-      })
+  test("failed appends emit a fixed warning without failing the report or exposing details", async () => {
+    const warnings: Array<unknown> = []
+    const original = console.warn
+    try {
+      console.warn = (...args) => { warnings.push(args) }
+      for (const fetch of [
+        async () => { throw new Error("sentinel") },
+        async () => new Response("sentinel", { status: 503 })
+      ]) {
+        const logs = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+        const response = await worker.fetch(report("/api/client-errors", { message: "sentinel" }), adminEnv(logs))
+        expect(response.status).toBe(202)
+      }
+    } finally {
+      console.warn = original
     }
-    await appendClientError(broken, { at: "2026-08-18T00:00:00.000Z", report: {} })
+    expect(warnings).toEqual([["client-error: storage unavailable"], ["client-error: storage unavailable"]])
   })
 })
 
@@ -165,7 +172,7 @@ describe("the client-error route and its admin read", () => {
     expect(Date.parse(stored.reports[0]?.at ?? "")).toBeGreaterThan(0)
   })
 
-  test("a report that is not JSON is kept verbatim rather than dropped", async () => {
+  test("ordinary plain text reports remain readable", async () => {
     const logs = memoryLog()
     const response = await worker.fetch(
       new Request("https://mvp.test/api/client-errors", { method: "POST", body: "boom, not json" }),
@@ -173,6 +180,60 @@ describe("the client-error route and its admin read", () => {
     )
     expect(response.status).toBe(202)
     expect((await readClientErrors(logs)).reports[0]?.report).toBe("boom, not json")
+  })
+
+  test("only sanitized diagnostics reach storage and no report content reaches the tail", async () => {
+    const logs = memoryLog()
+    const tail: Array<unknown> = []
+    const original = console.error
+    try {
+      console.error = (...args) => { tail.push(args) }
+      await worker.fetch(report("/api/client-errors", {
+        kind: "error",
+        message: "useful detail\nAuthorization: Bearer sentinel",
+        stack: "at https://app.test/a.js?sig=sentinel",
+        url: "/app?session=sentinel#sentinel",
+        extra: { raw: "sentinel" }
+      }, {
+        referer: "https://user:sentinel@app.test/app?code=sentinel",
+        "user-agent": "token=sentinel"
+      }), adminEnv(logs))
+      await worker.fetch(new Request("https://mvp.test/api/client-errors", {
+        method: "POST", body: "Cookie: session=sentinel"
+      }), adminEnv(logs))
+    } finally {
+      console.error = original
+    }
+    const stored = await readClientErrors(logs)
+    expect(stored.total).toBe(2)
+    expect(JSON.stringify(stored)).not.toContain("sentinel")
+    expect(stored.reports[1]?.page).toBe("https://app.test/app")
+    expect(stored.reports[1]?.report).toMatchObject({ url: "/app", message: "useful detail\n[redacted]" })
+    expect(JSON.stringify(tail)).not.toContain("sentinel")
+    expect(JSON.stringify(tail)).not.toContain("useful detail")
+  })
+
+  test("only a successful, valid read can report an empty bound log", async () => {
+    const request = () => new Request("https://mvp.test/api/admin/errors")
+    await withIdentity({ login: "will", admin: true }, async () => {
+      const empty = await worker.fetch(request(), adminEnv(memoryLog()))
+      expect(empty.status).toBe(200)
+      expect(await empty.json()).toEqual({ status: "ok", total: 0, reports: [] })
+      for (const fetch of [
+        async () => { throw new Error("sentinel") },
+        async () => new Response("sentinel"),
+        async () => Response.json({ status: "ok", total: 0, reports: [] }, { status: 500 }),
+        async () => Response.json(null),
+        async () => Response.json({ status: "error", total: 0, reports: [] }),
+        async () => Response.json({ status: "ok", total: 1, reports: [] }),
+        async () => Response.json({ status: "ok", total: 1, reports: [null] })
+      ]) {
+        const env = adminEnv({ idFromName: (name) => name, get: () => ({ fetch }) })
+        const response = await worker.fetch(request(), env)
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({ status: "error", message: "The client error log is unavailable." })
+      }
+    })
   })
 
   test("every deployment writes to one log, so any request finds every report", async () => {

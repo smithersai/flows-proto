@@ -5,6 +5,28 @@ The deployable is one Cloudflare Worker, `smithers-mvp-web`, serving the
 seams. The only live deployment today is the canary Worker on
 `canary.smithers.sh`.
 
+## Reading admin diagnostics
+
+Use an existing administrator session. Signed-out users and non-admins receive
+the usual 404. No additional credentials or external logging services are needed.
+
+- `GET /api/admin/health` reports each service separately. A failed service or
+  a null charge summary or queue depth means the check could not establish a
+  value. Each upstream JSON read has a 20-second deadline including the body.
+- `GET /api/admin/errors?limit=20` shows the newest retained browser reports.
+  A 503 means the bound log could not be read. Check the Durable Object and try
+  the read again. A 200 with a missing-binding note means storage is disabled.
+  Otherwise, a zero count means the retained log is empty. It cannot establish
+  that no errors occurred.
+- A 202 from `POST /api/client-errors` acknowledges receipt. Watch the Worker
+  tail for `client-error: storage unavailable` if appends fail. The tail omits
+  report contents. New records keep selected diagnostic fields and strip URL
+  queries, fragments and recognizable credential lines. Treat stack traces and
+  older records as private. Do not paste them into tickets.
+
+Run `bun test src/clientErrorLog.test.ts src/index.test.ts` in `apps/server`
+for isolated checks of these cases.
+
 ## Frozen identity — read this before touching `wrangler.jsonc`
 
 The Worker's `name` (`smithers-mvp-web`) and its `routes` binding to

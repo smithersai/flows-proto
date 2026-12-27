@@ -1,3 +1,5 @@
+import { readAdminObject } from "./adminRead"
+
 /**
  * A readable record of what broke in a user's browser.
  *
@@ -13,8 +15,8 @@
  * vendor, no new secret, no egress, and it is bounded, so it cannot grow into a
  * cost of its own.
  *
- * What is stored is what the page sent plus when it arrived, the URL it came
- * from, and the user agent. No session lookup: identifying the reporter would
+ * The Worker keeps a sanitized report, receipt time, page and user agent.
+ * No session lookup: identifying the reporter would
  * mean an identity round-trip on a route that must stay cheap enough to absorb
  * an error storm, and the report itself is what needs reading.
  */
@@ -62,8 +64,58 @@ export interface ClientErrorRecord {
   /** The page that reported, when the request carried a referer. */
   readonly page?: string
   readonly userAgent?: string
-  /** Exactly what the client posted, parsed when it was JSON and raw text when it was not. */
+  /** Selected diagnostic fields or a plain text message. */
   readonly report: unknown
+}
+
+// Stack frames can contain signed URLs. Drop credential-bearing lines in
+// full so quoted values and whitespace cannot leave fragments behind.
+const scrubText = (text: string): string =>
+  text.split(/\r?\n/).map((line) => {
+    if (/\b(?:bearer|basic)\s+|(?:authorization|cookie|password|secret|token|api[_-]?key)["']?\s*[:=]|https?:\/\/[^\s/]+@/i.test(line)) {
+      return "[redacted]"
+    }
+    return line.replace(/[?#]\S*/g, "[redacted]")
+  }).join("\n")
+
+const pageUrl = (raw: string | null): string | undefined => {
+  if (!raw) return undefined
+  try {
+    const url = raw.startsWith("/") ? new URL(raw, "https://report.invalid") : new URL(raw)
+    if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
+    return raw.startsWith("/") ? url.pathname : url.origin + url.pathname
+  } catch {
+    return undefined
+  }
+}
+
+const sanitizedReport = (text: string): unknown => {
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return scrubText(text)
+  }
+  if (typeof body === "string") return scrubText(body)
+  if (!body || typeof body !== "object") return "[unsupported report]"
+  const record: Record<string, string> = {}
+  for (const [key, value] of Object.entries(body)) {
+    if (typeof value !== "string") continue
+    if (key === "url") record.url = pageUrl(value) ?? ""
+    if (["message", "stack", "kind", "at"].includes(key)) record[key] = scrubText(value)
+  }
+  return record
+}
+
+export const sanitizeClientError = (text: string, headers: Headers, now: number): ClientErrorRecord => {
+  const page = pageUrl(headers.get("referer"))
+  const userAgent = headers.get("user-agent")
+  return {
+    at: new Date(now).toISOString(),
+    ...(page ? { page } : {}),
+    ...(userAgent ? { userAgent: scrubText(userAgent) } : {}),
+    report: sanitizedReport(text)
+  }
 }
 
 const LOG_KEY = "reports"
@@ -186,23 +238,44 @@ export const appendClientError = async (
   record: ClientErrorRecord
 ): Promise<void> => {
   if (logs === undefined) return
-  const stub = logs.get(logs.idFromName(CLIENT_ERROR_LOG_NAME))
-  await stub
-    .fetch(new Request("https://client-errors.internal/append", { method: "POST", body: JSON.stringify(record) }))
-    .catch(() => undefined)
+  try {
+    const stub = logs.get(logs.idFromName(CLIENT_ERROR_LOG_NAME))
+    const response = await stub.fetch(new Request("https://client-errors.internal/append", {
+      method: "POST",
+      body: JSON.stringify(record)
+    }))
+    if (response.ok) return
+  } catch {
+    // Keep accepting reports even if the log is down.
+  }
+  console.warn("client-error: storage unavailable")
 }
 
-/** The stored reports, newest first. */
+const isRecord = (row: unknown): row is ClientErrorRecord =>
+  typeof row === "object" && row !== null && "report" in row &&
+  "at" in row && typeof row.at === "string" &&
+  (!("page" in row) || typeof row.page === "string") &&
+  (!("userAgent" in row) || typeof row.userAgent === "string")
+
+/** The stored reports, newest first. A failed read must never look like a healthy, empty log. */
 export const readClientErrors = async (
   logs: ClientErrorNamespace | undefined,
   limit?: number
 ): Promise<{ readonly total: number; readonly reports: ReadonlyArray<ClientErrorRecord> }> => {
   if (logs === undefined) return { total: 0, reports: [] }
   const stub = logs.get(logs.idFromName(CLIENT_ERROR_LOG_NAME))
-  const query = limit === undefined ? "" : `?limit=${limit}`
-  const response = await stub.fetch(new Request(`https://client-errors.internal/read${query}`))
-  const body = (await response.json().catch(() => undefined)) as
-    | { readonly total: number; readonly reports: ReadonlyArray<ClientErrorRecord> }
-    | undefined
-  return body ?? { total: 0, reports: [] }
+  const take = limit !== undefined && Number.isInteger(limit) && limit > 0 ? limit : CLIENT_ERROR_LOG_LIMIT
+  const query = `?limit=${take}`
+  const { status, total, reports } = await readAdminObject((signal) =>
+    stub.fetch(new Request("https://client-errors.internal/read" + query, { signal }))
+  )
+  if (
+    status !== "ok" || typeof total !== "number" || !Number.isInteger(total) ||
+    total < 0 || total > CLIENT_ERROR_LOG_LIMIT ||
+    !Array.isArray(reports) || !reports.every(isRecord) ||
+    reports.length !== Math.min(total, take)
+  ) {
+    throw new Error("Invalid client error log response.")
+  }
+  return { total, reports }
 }
