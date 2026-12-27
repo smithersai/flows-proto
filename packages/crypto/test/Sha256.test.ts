@@ -58,6 +58,18 @@ describe("Sha256", () => {
     expect(error._tag).toBe("SchemaError")
   })
 
+  it.each([0, 1, 31, 33, 64])("rejects a provider returning %i bytes for SHA-256", (size) => {
+    const provider = Layer.succeed(
+      Crypto.Crypto,
+      Crypto.make({
+        randomBytes: (length) => new Uint8Array(length),
+        digest: () => Effect.succeed(new Uint8Array(size))
+      })
+    )
+    const result = Schema.decodeUnknownEffect(Sha256)("hello").pipe(Effect.provide(provider))
+    expect(Effect.runSync(Effect.flip(result))._tag).toBe("SchemaError")
+  })
+
   it("cannot reconstruct its input", () => {
     const digest = decode("hello")
     expect(Effect.runSync(Effect.flip(Schema.encodeEffect(Sha256)(digest)))._tag).toBe("SchemaError")

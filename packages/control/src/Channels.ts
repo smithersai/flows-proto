@@ -203,6 +203,8 @@ export const make = Effect.gen(function*() {
             idempotencyKey: request.raw.idempotencyKey
           })
         }
+        // Match ControlLive: a parked start can be retried after approval.
+        if (receipt._tag === "Parked") return receipt
         yield* Ref.update(applied, (keys) => {
           const next = new Set(keys)
           next.add(key)

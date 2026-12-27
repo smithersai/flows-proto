@@ -401,6 +401,14 @@ describe("FlowProxyServer over a real HTTP listener", () => {
       })
       expect(repeat).toBe(42)
       expect(calls()).toBe(1)
+
+      // Without an explicit ID, the payload derives the wire identity.
+      const invoke = (value: number) => client.flows["Proxy/Echo"]({ payload: { payload: { value } } })
+      expect(yield* invoke(41)).toBe(42)
+      expect(yield* invoke(41)).toBe(42)
+      expect(calls()).toBe(2)
+      expect(yield* invoke(42)).toBe(43)
+      expect(calls()).toBe(3)
     }).pipe(Effect.provide(served))
   })
 })

@@ -10,7 +10,7 @@ const accepted = { _tag: "Accepted" as const, receiptId: "receipt" }
 const run = <A, E>(effect: Effect.Effect<A, E, Channels.Channels>, calls: Array<string> = []) =>
   Effect.runPromise(effect.pipe(Effect.provide(Channels.layer.pipe(Layer.provide(recordingControl(calls))))))
 
-const recordingControl = (calls: Array<string>) => {
+const recordingControl = (calls: Array<string>, parkFirst = false) => {
   return Layer.succeed(
     Control.Control,
     Control.make({
@@ -38,6 +38,15 @@ const recordingControl = (calls: Array<string>) => {
       },
       run: () => {
         calls.push("run")
+        if (parkFirst) {
+          parkFirst = false
+          return Effect.succeed({
+            _tag: "Parked" as const,
+            receiptId: "delivery",
+            planId: "plan",
+            status: "waiting-approval" as const
+          })
+        }
         return Effect.succeed(accepted)
       },
       approve: () => Effect.die("unused"),
@@ -88,6 +97,28 @@ describe("Channels", () => {
     expect(receipts.filter((receipt) => receipt._tag === "AlreadyApplied")).toEqual(
       Array.from({ length: 7 }, () => ({ _tag: "AlreadyApplied", receiptId: "delivery" }))
     )
+  })
+
+  it("retries a parked start and deduplicates only after acceptance", async () => {
+    const calls: Array<string> = []
+    const layer = Channels.layer.pipe(Layer.provide(recordingControl(calls, true)))
+    const receipts = await Effect.runPromise(
+      Effect.gen(function*() {
+        const channels = yield* Channels.Channels
+        yield* channels.register({
+          name: "gated",
+          schema: Schema.Unknown,
+          verify: () => Effect.void,
+          decode: () => Effect.succeed(null),
+          map: () => Effect.succeed({ _tag: "Start", flowId: "flow", input: {} }),
+          project: () => ({ cursor: "1", operation: "post", message: {} })
+        })
+        const deliver = () => channels.ingest({ channel: "gated", raw: raw("delivery") })
+        return [yield* deliver(), yield* deliver(), yield* deliver()]
+      }).pipe(Effect.provide(layer))
+    )
+    expect(receipts.map((receipt) => receipt._tag)).toEqual(["Parked", "Accepted", "AlreadyApplied"])
+    expect(calls).toEqual(["plan", "run", "plan", "run"])
   })
 
   it("verifies before decoding or calling Control", async () => {
