@@ -15,6 +15,19 @@ import { bunRuntime, packageManager } from "../../BUILD.ts"
 
 const cwd = "apps/server"
 
+/**
+ * Both gates consume the shared modules through package exports. Expand their
+ * glob relative to the shared package so the server's package boundary does
+ * not exclude it.
+ *
+ * @since 0.1.0
+ * @category inputs
+ */
+export const sharedSources = Smithers.Filegroup({
+  cwd: "apps/shared",
+  srcs: [Smithers.file("//apps/shared/package.json"), Smithers.glob("src/**/*.ts", { exclude: ["src/**/*.test.ts"] })]
+})
+
 /** The Worker sources and the operator scripts the suite covers. */
 const sources = [
   Smithers.glob("//apps/server/src/**/*.ts"),
@@ -30,7 +43,7 @@ const sources = [
 export const check = Smithers.Typecheck({
   packageManager,
   srcs: sources,
-  deps: [],
+  deps: [sharedSources],
   tsconfig: Smithers.file("tsconfig.json"),
   buildMode: false,
   incremental: false,
@@ -47,7 +60,8 @@ export const check = Smithers.Typecheck({
 export const unitTests = Smithers.NodeTest({
   runtime: bunRuntime,
   runner: Smithers.testSuite(["src", "scripts"]),
-  srcs: sources,
-  deps: [],
+  // The seed-allowlist tests also execute a JavaScript script outside the tsconfig.
+  srcs: [...sources, Smithers.glob("//apps/server/scripts/**/*.mjs")],
+  deps: [sharedSources],
   cwd
 })

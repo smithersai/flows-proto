@@ -16,6 +16,7 @@ import {
   callGateway,
   clearMemoryGatewayRecords,
   ensureGateway,
+  GatewayTimeoutError,
   seedMemoryGatewayRecord
 } from "./gateway"
 import worker from "./index"
@@ -40,6 +41,7 @@ interface RelayCall {
   readonly method: string
   readonly authorization: string | null
   readonly serviceToken: string | null
+  readonly lastEventId: string | null
   readonly body: unknown
 }
 
@@ -52,7 +54,7 @@ const withRelay = async (
   script: {
     readonly cloudToken?: (call: RelayCall, attempt: number) => Response | undefined
     readonly provision?: (call: RelayCall, attempt: number) => Response | undefined
-    readonly gateway?: (call: RelayCall, attempt: number) => Response | undefined
+    readonly gateway?: (call: RelayCall, attempt: number) => Response | Promise<Response> | undefined
   },
   run: (calls: RelayCall[]) => Promise<void>
 ): Promise<void> => {
@@ -72,6 +74,7 @@ const withRelay = async (
       method: request.method,
       authorization: request.headers.get("authorization"),
       serviceToken: request.headers.get("x-smithers-service-token"),
+      lastEventId: request.headers.get("last-event-id"),
       body: raw === "" ? undefined : JSON.parse(raw)
     }
     calls.push(call)
@@ -550,6 +553,102 @@ describe("wave 11 — provision-or-resume (§5)", () => {
     )
   })
 
+  test("the configured deadline is reported in seconds", () => {
+    expect(new GatewayTimeoutError("Gateway", 5_000).message).toBe("Gateway did not answer within 5s.")
+  })
+
+  for (
+    const [mode, detail] of [
+      ["dropped", "Lost reply"],
+      ["timeout", "within 0.05s"],
+      ["stalled body", "within 0.05s"]
+    ] as const
+  ) {
+    test(`a lost launch (${mode}) is reported once without a second request`, async () => {
+      await withRelay({
+        gateway: () => {
+          if (mode === "dropped") throw new Error("Lost reply")
+          if (mode === "timeout") return new Promise<Response>(() => {})
+          return new Response(new ReadableStream<Uint8Array>())
+        }
+      }, async (calls) => {
+        const outcome = await callGateway(
+          env({ UPSTREAM_TIMEOUT_MS: "50" }),
+          "fixture",
+          "repo/demo",
+          "/v1/rpc/launchRun",
+          {
+            method: "POST",
+            replayable: false
+          }
+        )
+        expect(calls.filter((call) => call.url.endsWith("/launchRun"))).toHaveLength(1)
+        expect(outcome.status).toBe("unavailable")
+        expect(outcome.status === "unavailable" && outcome.detail).toContain(detail)
+      })
+    })
+  }
+
+  for (
+    const [door, status, expected, detail] of [
+      ["cloudToken", 200, "unavailable", "within 0.05s"],
+      ["cloudToken", 503, "unavailable", "HTTP 503"],
+      ["provision", 200, "provisioning", "longer than 0.05s"],
+      ["provision", 500, "unavailable", "HTTP 500"]
+    ] as const
+  ) {
+    test(`a ${door} body that stalls after HTTP ${status} still yields a bounded outcome`, async () => {
+      const stalled = () => new Response(new ReadableStream<Uint8Array>(), { status })
+      await withRelay({ [door]: stalled }, async () => {
+        const outcome = await ensureGateway(env({ UPSTREAM_TIMEOUT_MS: "50" }), "fixture", "repo/demo")
+        expect(outcome.status).toBe(expected)
+        expect(outcome.status !== "ready" && outcome.detail).toContain(detail)
+      })
+    })
+  }
+
+  test("a lost launch response through the RPC route cannot start another run", async () => {
+    await withRelay({
+      gateway: () => {
+        throw new Error("Lost reply")
+      }
+    }, async (calls) => {
+      const response = await worker.fetch(
+        signedIn("/api/workflow/rpc", {
+          method: "POST",
+          body: JSON.stringify({ repo: "repo/demo", method: "launchRun", params: {} })
+        }),
+        env()
+      )
+      expect(response.status).toBe(502)
+      expect(calls.filter((call) => call.url.endsWith("/launchRun"))).toHaveLength(1)
+    })
+  })
+
+  test("an unbounded event stream stays readable past the configured deadline", async () => {
+    let release!: () => void
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        release = () => {
+          controller.enqueue(new TextEncoder().encode("id: 42\n\n"))
+          controller.close()
+        }
+      }
+    })
+    await withRelay(
+      { gateway: () => new Response(body, { headers: { "content-type": "text/event-stream" } }) },
+      async () => {
+        const result = await callGateway(env({ UPSTREAM_TIMEOUT_MS: "50" }), "fixture", "repo/demo", "/v1/api/stream", {
+          method: "GET"
+        })
+        await new Promise((resolve) => setTimeout(resolve, 75))
+        release()
+        expect(result.status).toBe("ok")
+        if (result.status === "ok") expect(await result.response.text()).toBe("id: 42\n\n")
+      }
+    )
+  })
+
   test("a tunnel failure never replays a call a repeat could duplicate", async () => {
     await withRelay(
       {
@@ -575,6 +674,32 @@ describe("wave 11 — provision-or-resume (§5)", () => {
         expect(call.status).toBe("unavailable")
         expect(call.status === "unavailable" && call.detail).toContain("gone to sleep")
         expect(calls.filter((entry) => entry.url.includes("/v1/rpc/launchRun"))).toHaveLength(1)
+      }
+    )
+  })
+
+  test("a lost launch stays unavailable even if resuming the workspace is still pending", async () => {
+    await withRelay(
+      {
+        gateway: () => new Response(null, { status: 502 }),
+        provision: () => new Response(null, { status: 409 })
+      },
+      async (calls) => {
+        seedMemoryGatewayRecord("fixture", "repo/demo", {
+          gatewayId: "gw-0",
+          baseUrl: "https://api.jjhub.test/api/gateways/gw-0",
+          token: GATEWAY_TOKEN,
+          vmId: null,
+          expiresAt: Date.now() + 60_000,
+          renewAfter: Date.now() + 60_000,
+          provisionedAt: 0
+        })
+        const outcome = await callGateway(env(), "fixture", "repo/demo", "/v1/rpc/launchRun", {
+          method: "POST",
+          replayable: false
+        })
+        expect(outcome.status).toBe("unavailable")
+        expect(calls.filter((call) => call.url.endsWith("/launchRun"))).toHaveLength(1)
       }
     )
   })
@@ -781,10 +906,10 @@ describe("wave 11 — the /api/workflow/* routes", () => {
   test("the SSE stream proxies Last-Event-ID through so a reconnect replays", async () => {
     await withRelay(
       {
-        gateway: (call) =>
+        gateway: () =>
           new Response(`id: 42\nevent: change\ndata: {"seq":42}\n\n`, {
             status: 200,
-            headers: { "content-type": "text/event-stream", "x-echo-last-event-id": call.url }
+            headers: { "content-type": "text/event-stream" }
           })
       },
       async (calls) => {
@@ -797,6 +922,7 @@ describe("wave 11 — the /api/workflow/* routes", () => {
         expect(await response.text()).toContain("event: change")
         const stream = calls.find((call) => call.url.endsWith("/v1/api/stream"))
         expect(stream?.url).toBe("https://api.jjhub.test/api/gateways/gw-1/v1/api/stream")
+        expect(stream?.lastEventId).toBe("41")
       }
     )
   })
