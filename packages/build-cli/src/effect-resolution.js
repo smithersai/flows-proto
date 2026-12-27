@@ -75,9 +75,15 @@ export const resolve = async (specifier, context, nextResolve) =>
 export const installEffectResolution = () => {
   if (globalThis[installation] === true) return
   registerHooks({ resolve: resolveSync })
-  // Older Node releases run tsx on the asynchronous loader thread. Install
-  // the same resolver there before tsx classifies PACKAGE.ts as CommonJS.
-  if (Number(process.versions.node.split(".")[0]) < 26) Module.register(import.meta.url)
+  // Match the synchronous loader cutovers in tsx 4.23.12. On older
+  // runtimes tsx classifies declarations on a separate loader thread.
+  // Registering there on newer runtimes can double-resolve builtins.
+  const [major, minor, patch] = process.versions.node.split(".").map(Number)
+  const syncLoader = (major === 22 && (minor > 22 || (minor === 22 && patch >= 3))) ||
+    (major === 24 && (minor > 11 || (minor === 11 && patch >= 1))) ||
+    (major === 25 && minor >= 1) ||
+    major >= 26
+  if (!syncLoader) Module.register(import.meta.url)
   // The CommonJS resolver on Node 22 rejects a `file:` URL request outright,
   // while newer versions convert it. Converting here makes the accepted
   // specifier set version-independent for the CommonJS-bridged BUILD.ts
