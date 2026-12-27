@@ -89,6 +89,23 @@ describe("Maintenance", () => {
     ])
   })
 
+  it("keeps a compacted summary first when retained messages share the epoch", async () => {
+    const messages = await run(Effect.gen(function*() {
+      const store = yield* MemoryStore.MemoryStore
+      for (const id of ["c", "b", "a"]) {
+        yield* store.appendMessage({ threadId: "tied", id, role: "user", text: id, at: 0 })
+      }
+      yield* Maintenance.compact({
+        threadId: "tied",
+        keepRecent: 1,
+        summarizer: { summarize: () => Effect.succeed("first two") },
+        makeSummaryId: () => "summary-last"
+      })
+      return yield* store.listMessages({ threadId: "tied" })
+    }))
+    expect(messages.map(({ id, at }) => [id, at])).toEqual([["summary-last", 0], ["c", 0]])
+  })
+
   it("keeps source messages when the summarizer or summary write fails", async () => {
     const result = await run(Effect.gen(function*() {
       const store = yield* MemoryStore.MemoryStore

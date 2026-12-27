@@ -63,6 +63,7 @@ export interface VectorStore {
 export interface Options {
   readonly vectorStore: VectorStore
   readonly model?: string
+  /** Legacy decay interval. After this many milliseconds the weight is 1/e. */
   readonly halfLifeMs?: number
 }
 
@@ -242,7 +243,8 @@ const recency = (updatedAtMs: number, nowMs: number, halfLifeMs: number): number
 
 /**
  * Computes a semantic recall result from a vector projection and authoritative
- * rows. A model or dimension mismatch is a typed embedding failure.
+ * rows. Only vectors for the requested model participate. A nonempty store
+ * without that model, or a dimension mismatch, is a typed embedding failure.
  *
  * @category constructors
  * @since 0.1.0
@@ -258,8 +260,9 @@ export const recall = (
     const model = options.model ?? defaultModel
     const limit = budgetLimits[input.budget ?? "mid"]
     const query = yield* embedding.embed(input.query)
-    const vectors = yield* options.vectorStore.list(input.banks)
-    if (vectors.some((vector) => vector.model !== model)) {
+    const available = yield* options.vectorStore.list(input.banks)
+    const vectors = available.filter((vector) => vector.model === model)
+    if (available.length > 0 && vectors.length === 0) {
       return yield* Effect.fail(mismatch(`embedding model mismatch: expected ${model}`))
     }
     if (
@@ -494,9 +497,9 @@ export const layer = (
 export const cosineSimilarity = cosine
 
 /**
- * The recency weight applied to a row's similarity, decaying with the
- * configured half-life. Exported so the ranking can be tested without a
- * store.
+ * The recency weight applied to a row's similarity. For compatibility the
+ * historic `halfLifeMs` parameter is the exponential time constant, so a
+ * weight of one falls to one half at `Math.LN2 * halfLifeMs`.
  *
  * @category models
  * @since 0.1.0

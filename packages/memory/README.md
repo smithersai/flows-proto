@@ -25,14 +25,21 @@ The root entry point exports these namespaces; each local module is also importa
 | `Source`          | `Input`, `Source`, `DeclaredText`, `make`, `source`, `declaredText`, `byteLength`, `truncate`                                                                                                                                                                                                                                                                                                                                                                                                               | Builds bounded source and declared-text provenance values.                          |
 | `test/TestMemory` | `layer`, `layerWithDatabase`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Provides public in-memory database test layers at `@smthrs/memory/test/TestMemory`. |
 
+The test layer runs the following example against an in-memory SQLite database.
+
 ```ts
 import { MemoryStore } from "@smthrs/memory"
+import * as TestMemory from "@smthrs/memory/test/TestMemory"
 import { Effect } from "effect"
 
 const program = Effect.gen(function*() {
   const store = yield* MemoryStore.MemoryStore
-  return yield* store.listFacts({ namespace: { kind: "global", id: "default" } })
-}).pipe(Effect.provide(MemoryStore.layerNoop()))
+  const namespace = { kind: "global", id: "default" } as const
+  yield* store.putFact({ namespace, key: "release", value: "0.1.0", provenance: {} })
+  return yield* store.listFacts({ namespace })
+}).pipe(Effect.provide(TestMemory.layer))
+
+const facts = await Effect.runPromise(program)
 ```
 
 Use `MemoryStore.layer` with the database service for persistence. `@smthrs/memory/package.json` is also exported; `internal/*` and nested `*/index` subpaths are blocked.

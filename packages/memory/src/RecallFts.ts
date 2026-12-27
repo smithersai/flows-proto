@@ -46,6 +46,7 @@ const run = (input: Recall.Input): Effect.Effect<Recall.Output, MemoryError.Memo
           namespace: Recall.namespaceForBank(namespace),
           query,
           limit: requested * 5,
+          tagGroups: input.tagGroups,
           status: "accepted"
         })
       ),

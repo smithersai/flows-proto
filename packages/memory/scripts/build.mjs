@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const tsc = resolve(packageRoot, "node_modules/typescript/bin/tsc")
+const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc")
 
 const filesWithExtension = (directory, extension) =>
   readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

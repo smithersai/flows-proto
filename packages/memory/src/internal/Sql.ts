@@ -105,6 +105,10 @@ export const migrate = (database: DatabaseService): Effect.Effect<void, Database
         at_ms INTEGER NOT NULL,
         FOREIGN KEY (thread_id) REFERENCES memory_threads (thread_id)
       )`
+      const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(memory_messages)`
+      if (!columns.some((column) => column.name === "is_summary")) {
+        yield* sql`ALTER TABLE memory_messages ADD COLUMN is_summary INTEGER NOT NULL DEFAULT 0`
+      }
       yield* sql`CREATE INDEX IF NOT EXISTS memory_messages_thread_order_idx
         ON memory_messages (thread_id, at_ms, id)`
       yield* sql`CREATE TABLE IF NOT EXISTS memory_notes (
@@ -201,8 +205,14 @@ export const enableFts = (
       VALUES (${kind}, ${enabledAtMs})
       ON CONFLICT (namespace_kind) DO NOTHING`
     yield* sql`DELETE FROM ${table}`
+    // Mirror searchableText so a backfill indexes exactly what live writes do.
     yield* sql`INSERT INTO ${table} (record_id, record_kind, namespace_id, record_key, text)
-      SELECT fact_key, 'fact', namespace_id, fact_key, value_json
+      SELECT fact_key, 'fact', namespace_id, fact_key,
+        CASE
+          WHEN json_type(value_json) = 'text' THEN json_extract(value_json, '$')
+          WHEN json_type(value_json, '$.content') = 'text' THEN json_extract(value_json, '$.content')
+          ELSE value_json
+        END
       FROM memory_facts WHERE namespace_kind = ${kind}`
     yield* sql`INSERT INTO ${table} (record_id, record_kind, namespace_id, record_key, text)
       SELECT id, 'note', namespace_id, id, text
@@ -261,6 +271,35 @@ export const deleteFtsRecord = (
   })
 
 /**
+ * Removes projections before deleting the expired facts in the same transaction.
+ * Scan each affected FTS table once, even when many records expire together.
+ *
+ * @category projections
+ * @since 0.1.0
+ * @slop
+ */
+export const deleteExpiredProjections = (database: DatabaseService, now: number) =>
+  Effect.gen(function*() {
+    const { sql } = database
+    const expired = sql`ttl_ms IS NOT NULL AND updated_at_ms + ttl_ms <= ${now}`
+    const kinds = yield* sql<{ readonly namespace_kind: Kind }>`SELECT DISTINCT namespace_kind
+      FROM memory_facts WHERE ${expired}`
+    if (kinds.length === 0) return
+    for (const { namespace_kind: kind } of kinds) {
+      if (!(yield* isFtsEnabled(database, kind))) continue
+      const table = sql.literal(ftsTable(kind))
+      yield* sql`DELETE FROM ${table} WHERE record_kind = 'fact'
+        AND (namespace_id, record_id) IN (
+          SELECT namespace_id, fact_key FROM memory_facts WHERE namespace_kind = ${kind} AND ${expired}
+        )`
+    }
+    yield* sql`DELETE FROM memory_vectors WHERE record_kind = 'fact'
+      AND (namespace_kind, namespace_id, record_id) IN (
+        SELECT namespace_kind, namespace_id, fact_key FROM memory_facts WHERE ${expired}
+      )`
+  })
+
+/**
  * Searches one namespace-kind FTS5 table in raw BM25 rank order.
  *
  * @category queries
@@ -272,15 +311,22 @@ export const searchFts = (
   kind: Kind,
   namespaceId: string,
   query: string,
-  limit: number
+  limit: number,
+  eligible: ReadonlyArray<{ readonly kind: "fact" | "note"; readonly id: string }>
 ): Effect.Effect<ReadonlyArray<FtsMatch>, SqlError.SqlError> => {
   const { sql } = database
   const tableName = ftsTable(kind)
   const table = sql.literal(tableName)
   const bm25 = sql.literal(`bm25(${tableName})`)
+  // A single bound array avoids the parameter limit and lets SQLite rank
+  // eligible matches once instead of rescanning skipped pages.
+  const keys = JSON.stringify(eligible.map((row) => [row.kind, row.id]))
   return sql<FtsMatch>`SELECT record_id, record_kind, ${bm25} AS rank
     FROM ${table}
     WHERE ${table} MATCH ${query} AND namespace_id = ${namespaceId}
-    ORDER BY rank
+      AND (record_kind, record_id) IN (
+        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(${keys})
+      )
+    ORDER BY rank, record_kind, record_id
     LIMIT ${limit}`
 }

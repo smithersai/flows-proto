@@ -146,7 +146,9 @@ export interface Message {
 }
 
 /**
- * Input for an idempotent history append.
+ * Input for an idempotent history append. IDs are unique across threads.
+ * A retry in the original thread keeps the original message. Reuse in
+ * another thread fails with a typed store error.
  *
  * @category models
  * @since 0.1.0
@@ -215,7 +217,8 @@ export interface Note {
  * Input for an append-only note insert.
  *
  * `supersedes`, when present, is persisted in the same write transaction as
- * the new note.
+ * the new note. A retry may request only edges that already exist.
+ * Use `supersede` to add an edge later.
  *
  * @category models
  * @since 0.1.0
@@ -916,6 +919,12 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
               yield* sql`UPDATE memory_threads
               SET updated_at_ms = MAX(updated_at_ms, ${input.at})
               WHERE thread_id = ${input.threadId}`
+            } else {
+              const sameThread = yield* sql`SELECT 1 FROM memory_messages
+              WHERE id = ${input.id} AND thread_id = ${input.threadId}`
+              if (sameThread.length === 0) {
+                return yield* Effect.fail(error("store", "message id already belongs to another thread"))
+              }
             }
           })
         ).pipe(Effect.mapError(storeError("could not append memory message")))
@@ -927,7 +936,7 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
         const rows = yield* sql<MessageRow>`SELECT thread_id, id, role, text, at_ms
         FROM memory_messages
         WHERE thread_id = ${input.threadId}
-        ORDER BY at_ms, id`.pipe(Effect.mapError(storeError("could not list memory messages")))
+        ORDER BY at_ms, is_summary DESC, id`.pipe(Effect.mapError(storeError("could not list memory messages")))
         return rows.map((row) => ({
           threadId: row.thread_id,
           id: row.id,
@@ -1059,6 +1068,17 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
               return yield* Effect.fail(
                 error("supersede_conflict", `note id "${input.id}" already exists with different creation data`)
               )
+            }
+            // An independent supersede() may have added other targets.
+            if (!created && supersedes.length > 0) {
+              const edges = yield* sql<{ readonly target_id: string }>`SELECT target_id
+              FROM memory_note_supersedes WHERE superseder_id = ${input.id}`
+              const targets = new Set(edges.map((edge) => edge.target_id))
+              if (supersedes.some((id) => !targets.has(id))) {
+                return yield* Effect.fail(
+                  error("supersede_conflict", `note id "${input.id}" already exists without the requested supersedes`)
+                )
+              }
             }
             return existing
           })
@@ -1207,9 +1227,6 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
         if (limit === 0) {
           return []
         }
-        const matches = yield* Sql.searchFts(database, namespace.kind, namespace.id, query, limit).pipe(
-          Effect.mapError(storeError("memory FTS query failed"))
-        )
         const rows = yield* searchRows({
           namespace,
           ...(input.tagGroup === undefined ? {} : { tagGroup: input.tagGroup }),
@@ -1217,6 +1234,10 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
           ...(input.status === undefined ? {} : { status: input.status }),
           ...(input.includeSuperseded === undefined ? {} : { includeSuperseded: input.includeSuperseded })
         })
+        if (rows.length === 0) return []
+        const matches = yield* Sql.searchFts(database, namespace.kind, namespace.id, query, limit, rows).pipe(
+          Effect.mapError(storeError("memory FTS query failed"))
+        )
         const byId = new Map(rows.map((row) => [`${row.kind}\0${row.id}`, row]))
         const ordered: Array<FtsRow> = []
         for (const match of matches) {
@@ -1225,9 +1246,6 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
             const rank = Number(match.rank)
             ordered.push({ ...row, rank, score: -rank })
           }
-          if (ordered.length === limit) {
-            break
-          }
         }
         return ordered
       })
@@ -1235,8 +1253,11 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
     const deleteExpiredFacts: Service["deleteExpiredFacts"] = Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         database.write(
-          sql`DELETE FROM memory_facts
-          WHERE ttl_ms IS NOT NULL AND updated_at_ms + ttl_ms <= ${now}`.raw
+          Effect.gen(function*() {
+            yield* Sql.deleteExpiredProjections(database, now)
+            return yield* sql`DELETE FROM memory_facts
+            WHERE ttl_ms IS NOT NULL AND updated_at_ms + ttl_ms <= ${now}`.raw
+          })
         )
       ),
       Effect.map(changed),
@@ -1273,10 +1294,10 @@ export const make: Effect.Effect<Service, MemoryError, Crypto.Crypto | DurableWr
         }
         const result = yield* database.write(
           Effect.gen(function*() {
-            const inserted = yield* sql`INSERT INTO memory_messages (id, thread_id, role, text, at_ms)
+            const inserted = yield* sql`INSERT INTO memory_messages (id, thread_id, role, text, at_ms, is_summary)
             VALUES (
               ${input.summary.id}, ${input.summary.threadId}, ${input.summary.role},
-              ${input.summary.text}, ${input.summary.at}
+              ${input.summary.text}, ${input.summary.at}, 1
             ) ON CONFLICT (id) DO NOTHING`.raw
             if (changed(inserted) === 0) {
               return yield* Effect.fail(error("store", `summary id "${input.summary.id}" already exists`))
