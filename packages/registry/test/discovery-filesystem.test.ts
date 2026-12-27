@@ -232,6 +232,35 @@ describe("Discovery host failures", () => {
 })
 
 describe("Discovery traversal", () => {
+  it("skips ancestor links without suppressing sibling aliases of a directory", async () => {
+    const visits: Array<string> = []
+    const directory = (ino: number) => ({ ...info("Directory", 0), ino: Option.some(ino) })
+    const result = await Effect.runPromise(
+      Effect.gen(function*() {
+        const path = yield* Path.Path
+        const fs = FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          stat: (location) => {
+            const name = path.basename(location)
+            if (name === "flow.ts") return Effect.succeed(info("File", 0))
+            return Effect.succeed(directory(location === root || name === "loop" ? 1 : 2))
+          },
+          readDirectory: (location) => {
+            visits.push(location)
+            if (location === root) return Effect.succeed(["left", "right"])
+            return Effect.succeed(path.basename(location) === "loop" ? [] : ["flow.ts", "loop"])
+          },
+          readFile: () =>
+            Effect.succeed(new TextEncoder().encode("export default Flow.make({ description: \"Item\" })"))
+        })
+        return yield* Discovery.make(fs, path).scan({ source: "virtual", root, naming: "path" })
+      }).pipe(Effect.provide(NodePath.layer))
+    )
+
+    expect(visits).toEqual([root, `${root}/left`, `${root}/right`])
+    expect(result.entries.map((entry) => entry.name)).toEqual(["left", "right"])
+  })
+
   const nested = () =>
     tree({
       [root]: {
@@ -438,20 +467,23 @@ describe("Discovery module entries", () => {
     ])
   })
 
-  it("drops a module flow that declares no description", async () => {
-    const result = await scan(tree({
-      [root]: { kind: "directory", entries: ["report"] },
-      [`${root}/report`]: { kind: "directory", entries: ["flow.ts"] },
-      [`${root}/report/flow.ts`]: flowModule("  capabilities: []")
-    }))
+  it.each(["capabilities: []", "description: \"\"", "description: \"  \""])(
+    "drops a module without a nonblank description (%s)",
+    async (member) => {
+      const result = await scan(tree({
+        [root]: { kind: "directory", entries: ["report"] },
+        [`${root}/report`]: { kind: "directory", entries: ["flow.ts"] },
+        [`${root}/report/flow.ts`]: flowModule(member)
+      }))
 
-    expect(result.entries).toEqual([])
-    expect(result.warnings).toEqual([expect.objectContaining({
-      code: "missing_description",
-      name: "report",
-      message: "Module flows require a literal description in the default Flow.make or Flow.agent value"
-    })])
-  })
+      expect(result.entries).toEqual([])
+      expect(result.warnings).toEqual([expect.objectContaining({
+        code: "missing_description",
+        name: "report",
+        message: "Module flows require a literal description in the default Flow.make or Flow.agent value"
+      })])
+    }
+  )
 
   it("names a module flow after its directory when names come from frontmatter", async () => {
     const result = await scan(

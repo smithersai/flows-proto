@@ -1,6 +1,6 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
-import { Effect, FileSystem, Layer, Option } from "effect"
+import { Deferred, Effect, Fiber, FileSystem, Layer, Option } from "effect"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
@@ -418,6 +418,36 @@ describe("Registry", () => {
     expect(result.names.every((names) => names.length === 1)).toBe(true)
     expect(result.names.every((names) => names[0] === "before" || names[0] === "after")).toBe(true)
     expect(result.final.map((entry) => entry.name)).toEqual(["after"])
+  })
+
+  it("serializes concurrent refreshes while reads see the last complete snapshot", async () => {
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const release = yield* Deferred.make<void>()
+        let scans = 0
+        const discovery = Discovery.makeNoop({
+          scan: () =>
+            Effect.gen(function*() {
+              const version = ++scans
+              if (version === 2) yield* Deferred.await(release)
+              return new SourceScan({ entries: [descriptor(String(version))], warnings: [] })
+            })
+        })
+        const registry = yield* Registry.make({ sources: [project] }).pipe(
+          Effect.provideService(Discovery.Discovery, discovery)
+        )
+        const first = yield* Effect.forkChild(registry.refresh(), { startImmediately: true })
+        const second = yield* Effect.forkChild(registry.refresh(), { startImmediately: true })
+        const pending = yield* registry.list()
+        const started = scans
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(first)
+        yield* Fiber.join(second)
+        expect(started).toBe(2)
+        expect(pending[0]?.name).toBe("1")
+        expect((yield* registry.list())[0]?.name).toBe("3")
+      }).pipe(Effect.provide(platformLayer))
+    )
   })
 
   it("preserves lenient discovery warnings without logging or throwing", async () => {

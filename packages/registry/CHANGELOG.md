@@ -11,6 +11,9 @@
 
 ### Fixed
 
+- Preserve metadata around comments and nested templates. Reject blank or concatenated description literals and warn on partial effect declarations.
+- Skip directory links to ancestors when the filesystem supplies stable inode numbers.
+- Serialize overlapping registry refreshes while keeping the last complete snapshot readable.
 - Target module discovery at the default Flow export and conservatively classify regex-bearing, agent, and external-write declarations.
 - Validate Agent Skills frontmatter leniently with field-specific warnings.
 - Conservatively classify module spreads, computed properties, and unscoped writes; parse skill frontmatter with failsafe scalar and space-separated `allowed-tools` semantics.

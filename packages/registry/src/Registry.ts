@@ -7,7 +7,7 @@
  *
  * @since 0.1.0
  */
-import { Context, Effect, Layer, Option, Path, Ref } from "effect"
+import { Context, Effect, Layer, Option, Path, Ref, Semaphore } from "effect"
 import * as FileSystem from "effect/FileSystem"
 import { DiscoveryWarning, type FlowBody, FlowBodyModule, type FlowDescriptor, type Source } from "./Descriptor.ts"
 import { Discovery } from "./Discovery.ts"
@@ -33,6 +33,7 @@ export interface Config {
  *
  * Reads observe one complete snapshot. `refresh` rescans all configured
  * sources and atomically replaces it only after every source succeeds.
+ * Concurrent refreshes run one at a time while reads remain available.
  *
  * @category services
  * @since 0.1.0
@@ -255,7 +256,11 @@ export const make = (
     const path = yield* Path.Path
     const initial = yield* scanSources(config, discovery)
     const state = yield* Ref.make(initial)
-    const refresh = Effect.flatMap(scanSources(config, discovery), (snapshot) => Ref.set(state, snapshot))
+    const gate = yield* Semaphore.make(1)
+    const refresh = scanSources(config, discovery).pipe(
+      Effect.flatMap((snapshot) => Ref.set(state, snapshot)),
+      gate.withPermit
+    )
     return fromRef(state, fs, path, refresh)
   })
 

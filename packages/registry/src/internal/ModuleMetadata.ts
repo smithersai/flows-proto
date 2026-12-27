@@ -148,7 +148,7 @@ const skipRegex = (source: string, start: number): number => {
   return source.length - 1
 }
 
-const nextToken = (source: string, start: number, previous: Token | undefined): Token | undefined => {
+const nextSimpleToken = (source: string, start: number, previous: Token | undefined): Token | undefined => {
   const index = skipTrivia(source, start)
   if (index >= source.length) {
     return undefined
@@ -169,7 +169,7 @@ const nextToken = (source: string, start: number, previous: Token | undefined): 
     }
     return { kind: "number", value: source.slice(index, end), start: index, end }
   }
-  if (character === "\"" || character === "'" || character === "`") {
+  if (character === "\"" || character === "'") {
     const end = skipQuoted(source, index) + 1
     return { kind: "string", value: source.slice(index, end), start: index, end }
   }
@@ -179,6 +179,55 @@ const nextToken = (source: string, start: number, previous: Token | undefined): 
   }
 
   return { kind: "punctuation", value: character, start: index, end: index + 1 }
+}
+
+// Keep a whole template opaque to declaration discovery. Within an interpolation
+// only a matching brace resumes literal text. A nested template saves the
+// enclosing brace depth so even deeply nested source prefixes need no recursion.
+const templateEnd = (source: string, start: number): number => {
+  const enclosing: Array<number> = []
+  let depth = 0
+  let previous: Token | undefined
+  let offset = start + 1
+  while (offset < source.length) {
+    if (depth === 0) {
+      const character = source[offset++]
+      if (character === "\\") {
+        offset++
+      } else if (character === "`") {
+        const outer = enclosing.pop()
+        if (outer === undefined) return offset
+        depth = outer
+        previous = { kind: "string", value: "`", start: offset - 1, end: offset }
+      } else if (character === "$" && source[offset] === "{") {
+        offset++
+        depth = 1
+        previous = undefined
+      }
+      continue
+    }
+
+    const token = nextSimpleToken(source, offset, previous)
+    if (token === undefined) break
+    if (token.value === "`") {
+      enclosing.push(depth)
+      depth = 0
+    } else if (token.value === "{") {
+      depth++
+    } else if (token.value === "}") {
+      depth--
+    }
+    previous = token
+    offset = token.end
+  }
+  return source.length
+}
+
+const nextToken = (source: string, start: number, previous: Token | undefined): Token | undefined => {
+  const token = nextSimpleToken(source, start, previous)
+  if (token?.value !== "`") return token
+  const end = templateEnd(source, token.start)
+  return { kind: "string", value: source.slice(token.start, end), start: token.start, end }
 }
 
 const tokenize = (source: string): ReadonlyArray<Token> => {
@@ -280,6 +329,12 @@ const placementFromSource = (source: string): Option.Option<Placement> => {
  */
 export const isComplete = (source: string): boolean => findFlowObject(source) !== undefined
 
+// Slice between tokens so comment markers inside literals remain untouched.
+const trimTrivia = (source: string): string => {
+  const tokens = tokenize(source)
+  return tokens.length === 0 ? "" : source.slice(tokens[0]!.start, tokens.at(-1)!.end)
+}
+
 const splitTopLevel = (source: string): ReadonlyArray<string> => {
   const parts: Array<string> = []
   let start = 0
@@ -371,7 +426,7 @@ const propertiesFrom = (
   const properties = new Map<string, string>()
   let hasUnprojectableMembers = false
   for (const part of splitTopLevel(source)) {
-    const trimmed = part.trim()
+    const trimmed = trimTrivia(part)
     if (trimmed === "") {
       continue
     }
@@ -389,9 +444,9 @@ const propertiesFrom = (
       }
       continue
     }
-    const key = propertyKey(trimmed.slice(0, colon))
+    const key = propertyKey(trimTrivia(trimmed.slice(0, colon)))
     if (key !== undefined) {
-      properties.set(key, trimmed.slice(colon + 1).trim())
+      properties.set(key, trimTrivia(trimmed.slice(colon + 1)))
     } else {
       hasUnprojectableMembers = true
     }
@@ -440,6 +495,7 @@ const stringLiteral = (source: string | undefined): string | undefined => {
   if (
     (quote !== "\"" && quote !== "'" && quote !== "`") ||
     trimmed.at(-1) !== quote ||
+    nextToken(trimmed, 0, undefined)?.end !== trimmed.length ||
     (quote === "`" && trimmed.includes("${"))
   ) {
     return undefined
@@ -455,7 +511,7 @@ const stringArray = (source: string | undefined): ReadonlyArray<string> | undefi
   if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
     return undefined
   }
-  const parts = splitTopLevel(trimmed.slice(1, -1)).filter((part) => part.trim() !== "")
+  const parts = splitTopLevel(trimmed.slice(1, -1)).map(trimTrivia).filter((part) => part !== "")
   const values = parts.map(stringLiteral)
   return values.every((value): value is string => value !== undefined) ? values : undefined
 }
@@ -536,6 +592,11 @@ const effectDeclaration = (
   )
   if (properties?.hasUnprojectableMembers === true) {
     warnings.push({ message: "Effects contain an object spread or computed member; using conservative effects" })
+  }
+  if (properties !== undefined && (reads === undefined || writes === undefined)) {
+    warnings.push({
+      message: "Effects reads and writes must both be string-literal arrays; using conservative effects"
+    })
   }
   if (invalidMode || invalidConflict) {
     warnings.push({ message: "Effects mode and conflict policy must be string literals; using conservative effects" })
@@ -629,8 +690,9 @@ export const parse = (source: string): Metadata => {
     warnings.push({ message: "Model invocation visibility must be declared as a boolean literal for discovery" })
   }
 
+  const description = stringLiteral(properties.get("description"))
   return {
-    description: stringLiteral(properties.get("description")),
+    description: description?.trim() === "" ? undefined : description,
     hasInput: properties.has("input") || parsedProperties.hasUnprojectableMembers,
     hasOutput: properties.has("output") || parsedProperties.hasUnprojectableMembers,
     model: Option.fromUndefinedOr(stringLiteral(properties.get("model"))),

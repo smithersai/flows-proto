@@ -4,6 +4,58 @@ import * as ModuleMetadata from "../src/internal/ModuleMetadata.ts"
 import discoveredFlow from "./fixtures/project/flows/review/read-pr/flow.ts"
 
 describe("ModuleMetadata", () => {
+  it("ignores surrounding comments while preserving comment markers in literal metadata", () => {
+    const metadata = ModuleMetadata.parse(`
+      export default Flow.make({
+        /** Summary */ "description" /* key */: /* value */ "https://example.test/*x*/" /* end */,
+        // invocation options
+        capabilities: [/* leading */ "net:get" /* trailing */, /* final */],
+        disableModelInvocation: true, // last
+      })`)
+    expect(metadata.description).toBe("https://example.test/*x*/")
+    expect(metadata.capabilities).toEqual(["net:get"])
+    expect(metadata.modelInvocable).toBe(false)
+    expect(metadata.warnings).toEqual([])
+  })
+
+  it("rejects concatenations and blank descriptions", () => {
+    const metadata = ModuleMetadata.parse(`
+      export default Flow.make({ description: "a" + "b", capabilities: ["a" + "b"] })`)
+    expect(metadata.description).toBeUndefined()
+    expect(metadata.capabilities).toEqual(["*"])
+    expect(ModuleMetadata.parse("export default Flow.make({ description: \"   \" })").description).toBeUndefined()
+  })
+
+  it("skips nested templates before the actual declaration, including incomplete prefixes", () => {
+    const prompt = "const text = `Hi ${n ? `don't ${n}` : ''}`"
+    const actual = "export default Flow.make({ description: \"Actual\" })"
+    expect(ModuleMetadata.parse(prompt + "\n" + actual).description).toBe("Actual")
+
+    const decoy = "export default Flow.make({ description: \"Other\" })"
+    const prefix = "const note = `result: ${(() => { /* } */ return /[}]/.test('}') ? `${{x: 1}.x} " + decoy
+    expect(ModuleMetadata.isComplete(prefix)).toBe(false)
+    expect(ModuleMetadata.isComplete("const note = `${ /* partial")).toBe(false)
+    expect(ModuleMetadata.parse(prefix + "` : '' })()}`\n" + actual).description).toBe("Actual")
+  })
+
+  it("resumes after escaped delimiters and deeply nested template expressions", () => {
+    const inner = "`escaped \\` and \\${text} export default Flow.make({})`"
+    const nested = "`${".repeat(2_000) + inner + "}`".repeat(2_000)
+    const source = "const note = " + nested + "\nexport default Flow.make({ description: `Done` })"
+    expect(ModuleMetadata.parse(source).description).toBe("Done")
+  })
+
+  it.each(["reads: []", "writes: []", "reads: dynamic, writes: []"])(
+    "reports why partial effects use conservative metadata for %s",
+    (fields) => {
+      const metadata = ModuleMetadata.parse(`export default Flow.make({ description: "x", effects: { ${fields} } })`)
+      expect(metadata.effects).toMatchObject({ mode: "expected", reads: ["**"], writes: ["**"], tier: "irreversible" })
+      expect(metadata.warnings).toContainEqual({
+        message: "Effects reads and writes must both be string-literal arrays; using conservative effects"
+      })
+    }
+  )
+
   it("reads metadata from the default Flow.make value without named schema exports", () => {
     const metadata = ModuleMetadata.parse([
       "\"use sandbox\"",

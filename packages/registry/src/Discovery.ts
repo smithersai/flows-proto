@@ -103,6 +103,11 @@ const readMetadata = (
     })
   )
 
+const directoryId = (info: FileSystem.File.Info): string | undefined =>
+  Option.isSome(info.ino) && info.ino.value > 0 && Number.isSafeInteger(info.ino.value)
+    ? `${info.dev}:${info.ino.value}`
+    : undefined
+
 const compareWarnings = (left: DiscoveryWarning, right: DiscoveryWarning): number => {
   if (left.path !== right.path) {
     return left.path < right.path ? -1 : 1
@@ -178,6 +183,11 @@ export const make = (fs: FileSystem.FileSystem, path: Path.Path): Discovery =>
           )
         )
 
+        // Track the current path only so sibling aliases keep their own flow names.
+        const ancestors = new Set<string>()
+        const rootId = directoryId(rootInfo)
+        if (rootId !== undefined) ancestors.add(rootId)
+
         const visit: (
           directory: string,
           segments: ReadonlyArray<string>,
@@ -207,7 +217,11 @@ export const make = (fs: FileSystem.FileSystem, path: Path.Path): Discovery =>
             }
 
             const files = new Set<string>()
-            const directories: Array<{ readonly name: string; readonly location: string }> = []
+            const directories: Array<{
+              readonly name: string
+              readonly location: string
+              readonly id: string | undefined
+            }> = []
             for (const entry of [...directoryEntries.success].sort()) {
               const location = path.join(directory, entry)
               const info = yield* Effect.result(fs.stat(location))
@@ -234,7 +248,9 @@ export const make = (fs: FileSystem.FileSystem, path: Path.Path): Discovery =>
               ) {
                 continue
               }
-              directories.push({ name: entry, location })
+              const id = directoryId(info.success)
+              if (id !== undefined && ancestors.has(id)) continue
+              directories.push({ name: entry, location, id })
             }
 
             const candidates = entryPrecedence.filter((entry) => files.has(entry))
@@ -347,7 +363,9 @@ export const make = (fs: FileSystem.FileSystem, path: Path.Path): Discovery =>
             }
 
             for (const child of directories) {
+              if (child.id !== undefined) ancestors.add(child.id)
               yield* visit(child.location, [...segments, child.name])
+              if (child.id !== undefined) ancestors.delete(child.id)
             }
           })
 
