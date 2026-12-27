@@ -87,27 +87,31 @@ const immutablePromotion = (state: State, promoted: ReadonlyArray<Pending>): Pro
  */
 export const empty = (capacity: number): State => immutable(normalizedCapacity(capacity), [])
 
+// A replacement keeps the original position in its own lineage. Use the
+// same match for a live admission and a recorded coalescing decision.
+const coalesce = (state: State, notification: Notification): State | undefined => {
+  const key = coalesceKey(notification)
+  if (key === null) return undefined
+  const index = state.items.findIndex((item) =>
+    item.notification.targetLineageId === notification.targetLineageId && coalesceKey(item.notification) === key
+  )
+  if (index === -1) return undefined
+  const items = [...state.items]
+  items[index] = { notification, seq: items[index]!.seq }
+  return immutable(state.capacity, items)
+}
+
 /**
  * Admits a notification, coalescing only pending system events with the same
- * key. Coalescing retains the first sequence so replay order remains stable.
+ * key and target lineage. Coalescing retains the first sequence for stable replay.
  *
  * @category operations
  * @since 0.1.0
  * @slop
  */
 export const admit = (state: State, notification: Notification, seq: number): Admission => {
-  const key = notification._tag === "system-event" ? coalesceKey(notification) : null
-  if (key !== null) {
-    const index = state.items.findIndex(
-      (item) => item.notification._tag === "system-event" && coalesceKey(item.notification) === key
-    )
-    if (index !== -1) {
-      const existing = state.items[index]!
-      const items = [...state.items]
-      items[index] = { notification, seq: existing.seq }
-      return Object.freeze({ state: immutable(state.capacity, items), decision: "coalesced" })
-    }
-  }
+  const next = coalesce(state, notification)
+  if (next !== undefined) return Object.freeze({ state: next, decision: "coalesced" })
 
   if (state.items.length >= state.capacity) {
     return Object.freeze({ state, decision: "rejected-full" })
@@ -132,17 +136,13 @@ export const applyAdmission = (
   decision: AdmissionDecision
 ): State => {
   if (decision === "rejected-full") return state
-  if (decision === "admitted") {
-    return immutable(state.capacity, [...state.items, { notification, seq }])
+  if (decision === "coalesced") {
+    const next = coalesce(state, notification)
+    if (next !== undefined) return next
   }
-  const key = notification._tag === "system-event" ? coalesceKey(notification) : null
-  const index = key === null ? -1 : state.items.findIndex(
-    (item) => item.notification._tag === "system-event" && coalesceKey(item.notification) === key
-  )
-  if (index === -1) return immutable(state.capacity, [...state.items, { notification, seq }])
-  const items = [...state.items]
-  items[index] = { notification, seq: items[index]!.seq }
-  return immutable(state.capacity, items)
+  // Older journals can record a cross-lineage coalesce. Keep both accepted
+  // notifications when no pending item in this lineage can be replaced.
+  return immutable(state.capacity, [...state.items, { notification, seq }])
 }
 
 /**

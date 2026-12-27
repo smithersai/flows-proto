@@ -67,6 +67,23 @@ describe("NotificationState", () => {
     expect(decision).toBe("coalesced")
   })
 
+  it("scopes coalescing to the target lineage even at capacity", () => {
+    const root = notification("root", "system-event", "first", "progress")
+    const child = { ...root, id: "child", targetLineageId: "run/root/child" }
+    const update = { ...root, id: "updated", payload: "latest" }
+    const first = NotificationState.admit(NotificationState.empty(2), root, 1)
+    const second = NotificationState.admit(first.state, child, 2)
+    expect(second.decision).toBe("admitted")
+    const third = NotificationState.admit(second.state, update, 3)
+    expect(third.decision).toBe("coalesced")
+    expect(third.state.items).toEqual([
+      { notification: update, seq: 1 },
+      { notification: child, seq: 2 }
+    ])
+    const other = { ...root, id: "other", targetLineageId: "run/other" }
+    expect(NotificationState.admit(third.state, other, 4).decision).toBe("rejected-full")
+  })
+
   it("never coalesces human follow-ups", () => {
     let state = NotificationState.empty(5)
     const decisions: Array<NotificationState.AdmissionDecision> = []

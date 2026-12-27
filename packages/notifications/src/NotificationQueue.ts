@@ -7,7 +7,7 @@
  */
 import { Journal, JournalEvent } from "@smthrs/journal"
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
-import type * as NotificationModel from "./Notification.ts"
+import * as NotificationModel from "./Notification.ts"
 import * as NotificationEvent from "./NotificationEvent.ts"
 import * as NotificationState from "./NotificationState.ts"
 import { defaultCapacity } from "./Projection.ts"
@@ -155,6 +155,8 @@ const sameNotification = (
   right: NotificationModel.Notification
 ): boolean => canonical(left) === canonical(right)
 
+const isNotification = Schema.is(NotificationModel.Notification)
+
 interface Loaded {
   readonly entries: ReadonlyArray<JournalEvent.Entry>
   readonly state: NotificationState.State
@@ -220,8 +222,12 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
     const journal = yield* Journal.Journal
     const operations = yield* Semaphore.make(1)
     return make({
-      admit: Effect.fn("NotificationQueue.admit")((rawRunId, notification) =>
-        operations.withPermits(1)(journal.transact(Effect.gen(function*() {
+      admit: Effect.fn("NotificationQueue.admit")(function*(rawRunId, notification) {
+        // Replay ignores malformed events, so never acknowledge one as durable.
+        if (!isNotification(notification)) {
+          return yield* new NotificationError({ message: "Invalid notification" })
+        }
+        return yield* operations.withPermits(1)(journal.transact(Effect.gen(function*() {
           const runId = JournalEvent.RunId.make(rawRunId)
           const loaded = yield* load(journal, runId)
           const prior = loaded.entries.find((entry) => {
@@ -277,7 +283,7 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
             duplicate: receipt._tag === "Duplicate"
           }
         })))
-      ),
+      }),
       drain: Effect.fn("NotificationQueue.drain")((input) =>
         operations.withPermits(1)(journal.transact(Effect.gen(function*() {
           const runId = JournalEvent.RunId.make(input.runId)

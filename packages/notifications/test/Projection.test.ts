@@ -101,6 +101,41 @@ describe("Notification projection", () => {
     expect(states.at(-1)).toEqual(expected)
   })
 
+  it("recovers both lineages from a legacy cross-lineage coalescing decision", async () => {
+    const root: Notification = {
+      ...notification("root"),
+      _tag: "system-event",
+      delivery: "queue",
+      coalescingKey: "progress"
+    }
+    const child = { ...root, id: "child", targetLineageId: "notification-projection/root/child" }
+    const states = await Effect.runPromise(
+      runJournal(
+        Effect.gen(function*() {
+          const journal = yield* Journal.Journal
+          yield* journal.emitDurableUnfenced(
+            input(NotificationEvent.AdmittedEventType, { notification: root, decision: "admitted" })
+          )
+          yield* journal.emitDurableUnfenced(
+            input(NotificationEvent.AdmittedEventType, { notification: child, decision: "coalesced" })
+          )
+          yield* journal.emitDurableUnfenced(
+            input(NotificationEvent.PromotedEventType, {
+              boundary: "idle",
+              targetLineageId: child.targetLineageId,
+              ids: [child.id]
+            })
+          )
+          yield* journal.flush
+          return yield* journal.project(Projection.derive, { runId }).pipe(Stream.take(4), Stream.runCollect)
+        })
+      )
+    )
+    const first = NotificationState.admit(Projection.derive.initial, root, 0)
+    expect(states[2]).toEqual(NotificationState.admit(first.state, child, 1).state)
+    expect(states[3]).toEqual(first.state)
+  })
+
   it("removes promoted notification ids during replay", async () => {
     const states = await Effect.runPromise(
       runJournal(
