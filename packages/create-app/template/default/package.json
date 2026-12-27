@@ -5,7 +5,7 @@
   "version": "0.0.0",
   "description": "A Smithers app: file-routed flows and panes, deployed as a Cloudflare Worker",
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=26.15.1"
   },
   "scripts": {
     "dev": "vite",
@@ -18,24 +18,24 @@
     "test:record": "SMTHRS_RECORD=1 vitest run"
   },
   "dependencies": {
-    "@smthrs/core": "0.1.0",
+    "@smthrs/core": "1.0.0-rc.28",
     "@smthrs/create-app": "0.1.0",
-    "@smthrs/harness": "0.1.0",
-    "@smthrs/targets": "0.1.0",
-    "effect": "4.0.0-rc.108",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "@smthrs/harness": "1.0.0-rc.28",
+    "@smthrs/targets": "1.0.0-rc.28",
+    "effect": "4.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.53.0",
-    "@cloudflare/workers-types": "^4.20260604.1",
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "@vitejs/plugin-react": "^5.0.0",
-    "typescript": "6.0.3",
-    "vite": "^8.2.1",
-    "vitest": "4.1.9",
-    "wrangler": "^4.124.0"
+    "@cloudflare/vite-plugin": "^2.2.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "5.1.2",
+    "wrangler": "^4.176.0"
   }
 }
