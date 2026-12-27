@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as CommandTree from "./CommandTree.ts"
 import * as FlowInvoker from "./FlowInvoker.ts"
-import type { FsError } from "./FsError.ts"
+import { FsError } from "./FsError.ts"
 import * as CommandLine from "./internal/CommandLine.ts"
 import * as SchemaBridge from "./internal/SchemaBridge.ts"
 import * as Route from "./Route.ts"
@@ -51,7 +51,7 @@ export interface CommandSurface {
   readonly parse: (commandString: string) => Effect.Effect<ParsedCommand, FsError>
   /** Parses, loads, and invokes an agent command string. */
   readonly execute: (commandString: string) => Effect.Effect<unknown, FsError, FlowInvoker.FlowInvoker>
-  /** Loads and invokes a route using already-decoded programmatic input. */
+  /** Loads and invokes an exact slash-separated route name with already-decoded input. */
   readonly call: <N extends Route.Name>(
     name: N,
     input: Route.Input<N>
@@ -103,7 +103,18 @@ export const make = (
       call: Effect.fn("Command.call")(<N extends Route.Name>(name: N, input: Route.Input<N>) =>
         Effect.flatMap(
           CommandTree.resolve(tree, name.split("/")),
-          ({ route }) => invoke(route, input)
+          ({ route, rest }) => {
+            if (rest.length > 0) {
+              return Effect.fail(
+                new FsError({
+                  code: "unknown_command",
+                  method: "Command.call",
+                  description: `No command matches "${name}"`
+                })
+              )
+            }
+            return invoke(route, input)
+          }
         )
       )
     }

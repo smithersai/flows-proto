@@ -34,4 +34,6 @@ const program = Effect.gen(function*() {
 }).pipe(Effect.provide(Layer.succeed(FlowInvoker.FlowInvoker, invoker)))
 ```
 
+`commands.call("domains/list", input)` requires an exact route name and already-decoded input. A misspelling such as `domains/lst` fails with `unknown_command` before any module loads. For command strings, `parse` and `execute` select the longest matching route and treat remaining tokens as arguments and options.
+
 `@smthrs/fs/package.json` is exported; `internal/*` and nested `*/index` subpaths are blocked. There is no `@smthrs/fs/vite` entry: nothing in this tree consumes one, so the manifest does not promise it. `vite` stays an optional peer dependency for whenever that entry is built.
