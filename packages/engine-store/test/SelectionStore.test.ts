@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { TestClock } from "effect/testing"
+import * as SqlClient from "effect/unstable/sql/SqlClient"
 import type * as Selection from "../src/Selection.ts"
 import * as SelectionStore from "../src/SelectionStore.ts"
 import * as TestStores from "../src/test/TestStores.ts"
@@ -118,6 +119,34 @@ describe("SelectionStore", () => {
       )
       expect(listed).toEqual([edge()])
     }))
+
+  it.effect("rolls back an earlier hit when the following miss fails and replays both exactly once", () =>
+    withCrypto(
+      Effect.gen(function*() {
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const store = yield* SelectionStore.SelectionStore
+        const seed = edge()
+        const hit = { scope: seed.scope, affects: seed.affects, outcome: "hit" } as const
+        const miss = { ...hit, outcome: "miss" } as const
+        const batch = [hit, { ...miss, affects: "unknown" }, miss]
+        yield* store.upsert([seed])
+        // Only the second matching update sees the confidence raised by the first.
+        yield* sql`CREATE TRIGGER reject_trained_miss BEFORE UPDATE ON flows_selection_suspected_edges
+          WHEN OLD.confidence > 0.8 AND NEW.confidence < OLD.confidence
+          BEGIN SELECT RAISE(ABORT, 'reject trained miss'); END`
+
+        const failed = yield* Effect.exit(store.train(batch))
+        expect(failed._tag).toBe("Failure")
+        expect(yield* store.list()).toEqual([seed])
+
+        yield* sql`DROP TRIGGER reject_trained_miss`
+        yield* store.train(batch)
+        const listed = yield* store.list()
+        expect(listed).toHaveLength(1)
+        expect(listed[0]!.confidence).toBeCloseTo(0.405, 10)
+        expect(listed[0]!.evidence).toEqual(["seed", JSON.stringify(hit), JSON.stringify(miss)])
+      }).pipe(Effect.provide(storeLayer))
+    ))
 
   it.effect("applies observations in order within one training call", () =>
     Effect.gen(function*() {

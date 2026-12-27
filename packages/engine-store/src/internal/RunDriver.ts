@@ -720,37 +720,42 @@ export const make = (
       runId: string,
       state: RunState
     ): Effect.Effect<void> =>
-      Effect.gen(function*() {
-        // Park before releasing ownership (`park` is owner-fenced). The
-        // durable waiting row is what makes a released run visible to the
-        // parked-run sweeper: without it nothing ever re-drives the run and
-        // a durable `requestCancel` against it is write-only forever
-        // (issue #39). On genuine fence loss the park reports NotFound
-        // harmlessly, exactly like the transition below.
-        const parked = yield* engineState.park(runId, { reason: "released" }, dependencies.owner)
-        const transitioned = yield* transitionAndRecord(
-          runId,
-          "suspended",
-          yield* encodeState(withoutResult(state)),
-          { decision: "interrupt-released", owner: dependencies.owner }
-        )
-        // The successful arm is the generator's terminal fallthrough; V8 emits
-        // no executable location for that synthetic branch.
-        /* v8 ignore else */
-        if (transitioned._tag !== "Transitioned") {
-          // Fence lost between park and release: the run is someone else's
-          // (or already settled), so our reclaim marker is bogus. Clear it
-          // only if it is still ours — a new owner may have parked a real
-          // waiting reason in between.
-          if (parked._tag === "Parked") {
-            const current = yield* engineState.waiting(runId)
-            if (Option.isSome(current) && current.value.reason === "released") {
-              yield* engineState.wake(runId)
+      // Journal post-commit compaction is interruptible, even inside the
+      // shutdown finalizer. Keep the marker, transition and fence-loss
+      // cleanup in one transaction so all three finish before that boundary.
+      journal.transact(
+        Effect.gen(function*() {
+          // Park before releasing ownership (`park` is owner-fenced). The
+          // durable waiting row is what makes a released run visible to the
+          // parked-run sweeper: without it nothing ever re-drives the run and
+          // a durable `requestCancel` against it is write-only forever
+          // (issue #39). On genuine fence loss the park reports NotFound
+          // harmlessly, exactly like the transition below.
+          const parked = yield* engineState.park(runId, { reason: "released" }, dependencies.owner)
+          const transitioned = yield* transitionAndRecord(
+            runId,
+            "suspended",
+            yield* encodeState(withoutResult(state)),
+            { decision: "interrupt-released", owner: dependencies.owner }
+          )
+          // The successful arm is the generator's terminal fallthrough; V8 emits
+          // no executable location for that synthetic branch.
+          /* v8 ignore else */
+          if (transitioned._tag !== "Transitioned") {
+            // Fence lost between park and release: the run is someone else's
+            // (or already settled), so our reclaim marker is bogus. Clear it
+            // only if it is still ours — a new owner may have parked a real
+            // waiting reason in between.
+            if (parked._tag === "Parked") {
+              const current = yield* engineState.waiting(runId)
+              if (Option.isSome(current) && current.value.reason === "released") {
+                yield* engineState.wake(runId)
+              }
             }
+            return
           }
-          return
-        }
-      })
+        })
+      ).pipe(Effect.orDie)
 
     /**
      * Discriminates an interruption cause by durable state: only an

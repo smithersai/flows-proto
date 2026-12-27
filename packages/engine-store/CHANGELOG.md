@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Clear a stale release marker when a worker loses ownership during shutdown,
+  before interruptible journal maintenance starts.
 - Required explicit whole-tree write verification before admitting a sealed
   result to the cross-run cache.
 - Quarantined corrupt boundary evidence off succeeded attempt rows after
