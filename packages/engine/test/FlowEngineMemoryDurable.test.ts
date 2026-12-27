@@ -140,6 +140,32 @@ describe("FlowEngine.layerMemory durable waits", () => {
       expect(Option.isSome(polled) && polled.value._tag).toBe("Suspended")
     }).pipe(Effect.provide(FlowEngine.layerMemory)))
 
+  effect("keeps deferred names distinct from execution id segments", () =>
+    Effect.gen(function*() {
+      const engine = yield* FlowRuntime.FlowRuntime
+      const other = DurableDeferred.make("gate", { success: Schema.String })
+      const token = DurableDeferred.tokenFromExecutionId(gate, { flow: Parked, executionId: "run" })
+      yield* DurableDeferred.succeed(gate, { token, value: "first" })
+      const result = yield* engine.deferredResult(other).pipe(
+        Effect.provideService(FlowRuntime.FlowInstance, FlowEngine.makeInstance(Parked, "run/Memory"))
+      )
+      expect(Option.isNone(result)).toBe(true)
+    }).pipe(Effect.provide(FlowEngine.layerMemory)))
+
+  effect("schedules both clocks when their joined names would be identical", () =>
+    Effect.gen(function*() {
+      const engine = yield* FlowRuntime.FlowRuntime
+      const first = DurableClock.make({ name: "part/timer", duration: "10 minutes" })
+      const second = DurableClock.make({ name: "timer", duration: "5 minutes" })
+      yield* engine.scheduleClock(Parked, { executionId: "run", clock: first })
+      yield* engine.scheduleClock(Parked, { executionId: "run/part", clock: second })
+      yield* TestClock.adjust("5 minutes")
+      const result = yield* engine.deferredResult(second.deferred).pipe(
+        Effect.provideService(FlowRuntime.FlowInstance, FlowEngine.makeInstance(Parked, "run/part"))
+      )
+      expect(Option.isSome(result)).toBe(true)
+    }).pipe(Effect.provide(FlowEngine.layerMemory)))
+
   effect("arms a scheduled clock and completes its deferred at the deadline", () =>
     Effect.gen(function*() {
       const engine = yield* FlowRuntime.FlowRuntime

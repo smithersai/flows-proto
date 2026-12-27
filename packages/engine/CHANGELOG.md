@@ -31,6 +31,13 @@
 
 ### Fixed
 
+- The memory engine now follows handoffs from discarded executions, wakes
+  all callers waiting on a child round, and handles deferred or child
+  completion while the caller is suspending.
+- Interrupted action attempts no longer prevent a later dispatch. Forcing
+  cancellation of a suspended execution now records a terminal result.
+- Memory clocks and deferred results keep execution IDs and wait names
+  separate even when either contains slashes.
 - Scoped sealed action keys to one run until the composition declares its
   complete layer and capability identity.
 

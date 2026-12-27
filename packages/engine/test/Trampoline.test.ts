@@ -214,6 +214,22 @@ describe("a lineage on the memory engine", () => {
       expect(calls).toEqual([0, 1, 2])
     }))
 
+  it.effect("follows discarded lineages without a caller driving the next round", () =>
+    Effect.gen(function*() {
+      const { calls, layer } = wire(Interpreter.layer(Counter))
+      yield* withCrypto(
+        Effect.gen(function*() {
+          const executionId = yield* Counter.execute({ value: 0, target: 3 }, {
+            executionId: "memory-discard-lineage",
+            discard: true
+          })
+          expect(executionId).toBe("memory-discard-lineage")
+          for (let index = 0; index < 200 && calls.length < 3; index++) yield* Effect.yieldNow
+          expect(calls).toEqual([0, 1, 2])
+        }).pipe(Effect.provide(layer))
+      )
+    }))
+
   it.effect("fails the lineage with the typed refusal once the round budget is spent", () =>
     Effect.gen(function*() {
       const { calls, layer } = wire(Interpreter.layer(Bounded))
