@@ -31,6 +31,12 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Install ripgrep for native search conformance
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - uses: docker/setup-buildx-action@v3
       - name: Workspace targets
         run: pnpm exec smthrs ci '//packages/...' --jobs 2
         env:
@@ -211,6 +217,8 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Ensure native search can run
+        run: command -v rg || brew install ripgrep
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:
@@ -224,6 +232,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v6
+        # The test runner spawns pnpm directly, so Windows needs pnpm.exe.
+        with:
+          standalone: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22.19.0
@@ -238,6 +249,8 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Ensure native search can run
+        run: if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep -y }
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:

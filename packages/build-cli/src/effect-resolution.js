@@ -51,24 +51,33 @@ const isBuildModule = (url) => {
     (pathname.includes("/.smithers/") && pathname.endsWith(".ts"))
 }
 
+const resolveContext = (specifier, context) =>
+  specifier === "effect" ||
+    specifier.startsWith("effect/") ||
+    specifier === "@smthrs/targets" ||
+    specifier.startsWith("@smthrs/targets/")
+    ? { ...context, parentURL: import.meta.url }
+    : context
+
+const withFormat = (resolved) => isBuildModule(resolved.url) ? { ...resolved, format: "module" } : resolved
+
+const resolveSync = (specifier, context, nextResolve) =>
+  withFormat(nextResolve(specifier, resolveContext(specifier, context)))
+
+/** Async loader entry point for Node's module.register. */
+export const resolve = async (specifier, context, nextResolve) =>
+  withFormat(await nextResolve(specifier, resolveContext(specifier, context)))
+
 /**
  * Installs the resolvers once per process.
  * @slop
  */
 export const installEffectResolution = () => {
   if (globalThis[installation] === true) return
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const cliOwned = specifier === "effect" ||
-        specifier.startsWith("effect/") ||
-        specifier === "@smthrs/targets" ||
-        specifier.startsWith("@smthrs/targets/")
-      const resolved = cliOwned
-        ? nextResolve(specifier, { ...context, parentURL: import.meta.url })
-        : nextResolve(specifier, context)
-      return isBuildModule(resolved.url) ? { ...resolved, format: "module" } : resolved
-    }
-  })
+  registerHooks({ resolve: resolveSync })
+  // Older Node releases run tsx on the asynchronous loader thread. Install
+  // the same resolver there before tsx classifies PACKAGE.ts as CommonJS.
+  if (Number(process.versions.node.split(".")[0]) < 26) Module.register(import.meta.url)
   // The CommonJS resolver on Node 22 rejects a `file:` URL request outright,
   // while newer versions convert it. Converting here makes the accepted
   // specifier set version-independent for the CommonJS-bridged BUILD.ts

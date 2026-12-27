@@ -679,7 +679,8 @@ describe("agent resolution", () => {
 describe("CLI engine adapters", () => {
   const fakeExecutable = async (name: string, script: string): Promise<string> => {
     const path = NodePath.join(root, name)
-    await Fs.writeFile(path, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    // Drain the prompt before exiting so a fast fixture cannot race the parent write.
+    await Fs.writeFile(path, `#!/bin/sh\ncat > /dev/null\n${script}\n`, { mode: 0o755 })
     return path
   }
 
@@ -749,7 +750,7 @@ describe("CLI engine adapters", () => {
     ]
     const codex = await fakeExecutable(
       "fake-codex-error",
-      `cat > /dev/null\n${stream.map((line) => `echo '${line}'`).join("\n")}\nexit 1`
+      `${stream.map((line) => `echo '${line}'`).join("\n")}\nexit 1`
     )
     const factory = AgentSession.makeCliSessionFactory({
       workspaceRoot: root,
@@ -796,8 +797,7 @@ describe("CLI engine adapters", () => {
   it("parses the last codex agent_message from a fake codex JSONL stream", async () => {
     const codex = await fakeExecutable(
       "fake-codex",
-      `cat > /dev/null
-echo '{"type":"item.started","item":{"type":"reasoning"}}'
+      `echo '{"type":"item.started","item":{"type":"reasoning"}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"edits\\": []}"}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\": \\"from codex\\"}"}}'`
     )
@@ -816,8 +816,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\
     const claude = await fakeExecutable("fake-claude", `echo "quota exhausted" >&2\nexit 3`)
     const codex = await fakeExecutable(
       "fake-codex",
-      `cat > /dev/null
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\": \\"fallback\\"}"}}'`
+      `echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\": \\"fallback\\"}"}}'`
     )
     const factory = AgentSession.makeCliSessionFactory({
       workspaceRoot: root,
@@ -833,7 +832,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\
 
   it("falls through unparseable output and reports both failures when the pool is spent", async () => {
     const claude = await fakeExecutable("fake-claude", `echo 'not json at all'`)
-    const codex = await fakeExecutable("fake-codex", `cat > /dev/null\necho '{"type":"turn.completed"}'`)
+    const codex = await fakeExecutable("fake-codex", `echo '{"type":"turn.completed"}'`)
     const factory = AgentSession.makeCliSessionFactory({
       workspaceRoot: root,
       agents: poolAgents,
