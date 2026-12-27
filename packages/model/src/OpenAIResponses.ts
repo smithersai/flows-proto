@@ -135,7 +135,7 @@ type FunctionTool = typeof FunctionTool.Type
 
 const OpenAIEvent = Schema.Struct({
   type: Schema.String,
-  code: Schema.optional(Schema.String),
+  code: Schema.optional(Schema.NullOr(Schema.String)),
   message: Schema.optional(Schema.String),
   param: Schema.optional(Schema.NullOr(Schema.String)),
   item_id: Schema.optional(Schema.String),
@@ -635,19 +635,19 @@ const stepEvent = (
     if (callId === undefined) return { state: current, events: [] }
     return completeTool(current, callId, string(value.arguments) ?? string(item?.arguments))
   }
-  if (type === "response.completed") {
+  if (type === "response.completed" || type === "response.incomplete") {
     const response = record(value.response)
     const events: Array<ModelEvent.ModelEvent> = []
     const eventUsage = usage(response?.usage)
     if (eventUsage !== undefined) events.push(ModelEvent.ModelEvent.Usage(eventUsage))
-    const completed = {
-      ...current,
-      responseId: string(response?.id) ?? current.responseId
-    }
-    const terminal = settle(completed, Object.keys(completed.toolNames).length === 0 ? "stop" : "tool-calls")
+    const terminal = type === "response.incomplete"
+      ? settle(current, record(response?.incomplete_details)?.reason === "content_filter" ? "content-filter" : "length")
+      : settle(
+        { ...current, responseId: string(response?.id) ?? current.responseId },
+        Object.keys(current.toolNames).length === 0 ? "stop" : "tool-calls"
+      )
     return { state: terminal.state, events: [...events, ...terminal.events] }
   }
-  if (type === "response.incomplete") return settle(current, "length")
   if (type === "response.failed" || type === "error") {
     const error = providerError(value)
     return new ModelError({

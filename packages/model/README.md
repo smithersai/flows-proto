@@ -18,6 +18,10 @@ that streams parallel calls, preserve the index or ID on every fragment.
 
 `OpenAIChatCompletions.protocol` combines usage across chunks. A finish chunk that supplies only an output count keeps the input count from an earlier chunk. After settlement, the stream skips repeated counts and emits corrections, including zero. `ModelEvent.settledMessage` keeps the latest reported value of each counter.
 
+## Read a partial response
+
+`Framing.sse` ignores `retry:` directives and continues reading later events. For an incomplete response, `OpenAIResponses.protocol` emits any reported usage before settlement. A `content_filter` reason becomes `content-filter`. Other or missing reasons yield `length`. A streamed error with a null code still carries its message.
+
 ## Public API
 
 The root entry point exports these namespaces; each is also importable from `@smthrs/model/<Module>`.

@@ -38,10 +38,11 @@ export const sse: Framing<string> = {
       // event without turning an unterminated trailing line into a frame.
       Stream.concat(Stream.make("\u0000")),
       Stream.splitLines,
+      // Sse.decode fails the channel on a retry directive, losing later
+      // batches. Only the request executor owns reconnection policy.
+      Stream.filter((line) => !line.startsWith("retry:")),
       Stream.map((line) => `${line}\n`),
       Stream.pipeThroughChannel(Sse.decode()),
-      // Retry directives are connection-level metadata. This framing boundary
-      // deliberately ignores them; request execution owns reconnection policy.
       Stream.catchTag("Retry", () => Stream.empty),
       Stream.filter((frame) => frame._tag === "Event" && frame.data !== "" && frame.data !== "[DONE]"),
       Stream.map((frame) => frame.data)

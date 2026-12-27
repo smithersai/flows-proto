@@ -38,6 +38,13 @@ describe("Framing.sse", () => {
   it("deliberately ignores retry directives", async () => {
     await expect(decode("data: before\n\nretry: 100\n\ndata: after\n\n", 2)).resolves.toEqual(["before", "after"])
   })
+
+  it("keeps later batches after retry directives before and within events", async () => {
+    const input = "retry: 100\r\n\r\ndata: first\nretry:200\ndata: retry: 300\n\nretry: 400\n\ndata: last\n\n"
+    const bytes = Stream.fromIterable(split(encoder.encode(input), 1)).pipe(Stream.rechunk(1))
+    const frames = await Effect.runPromise(Stream.runCollect(Framing.sse.frame(bytes)))
+    expect(Array.from(frames)).toEqual(["first\nretry: 300", "last"])
+  })
 })
 
 describe("Framing.ndjson", () => {
