@@ -135,6 +135,29 @@ describe("NotificationQueue", () => {
     expect(result.retry.duplicate).toBe(true)
   })
 
+  it("persists and replays promotions per lineage at a shared boundary", async () => {
+    const result = await run(
+      Effect.gen(function*() {
+        const queue = yield* NotificationQueue.NotificationQueue
+        yield* queue.admit("run", item("root", "steer"))
+        yield* queue.admit("run", item("child", "steer", "run/root/child"))
+        const drain = (targetLineageId: string, boundary = "shared-turn") =>
+          queue.drain({ runId: "run", targetLineageId, boundary, wouldIdle: false })
+        const root = yield* drain("run/root")
+        const child = yield* drain("run/root/child")
+        const retry = yield* drain("run/root/child")
+        const next = yield* drain("run/root/child", "next-turn")
+        return { root, child, retry, next }
+      })
+    )
+
+    expect(result.root.notifications.map(({ id }) => id)).toEqual(["root"])
+    expect(result.child.notifications.map(({ id }) => id)).toEqual(["child"])
+    expect(result.child.duplicate).toBe(false)
+    expect(result.retry).toEqual({ ...result.child, duplicate: true })
+    expect(result.next.notifications).toEqual([])
+  })
+
   it("provides a typed unavailable noop", async () => {
     const errors = await Effect.runPromise(
       Effect.gen(function*() {

@@ -493,6 +493,11 @@ const rowMatchesClaim = (row: DatabaseRunRow, claimant: OwnerId, claimedAtMs: nu
   row.claimNonce === claimant.nonce &&
   row.claimedAtMs === claimedAtMs
 
+const invalidLineage = (lineageId: string | null, roundOrdinal: number | null): boolean =>
+  (lineageId === null) !== (roundOrdinal === null) ||
+  (lineageId !== null && lineageId.length === 0) ||
+  (roundOrdinal !== null && (!Number.isSafeInteger(roundOrdinal) || roundOrdinal < 0))
+
 const decodeRunRow = (method: string, input: unknown): Effect.Effect<RunRow, RunStoreError> =>
   Schema.decodeUnknownEffect(DatabaseRunRow)(input).pipe(
     Effect.mapError((cause) => runStoreError(method, "decode_failed", "could not decode flows_runs row", cause)),
@@ -506,6 +511,9 @@ const decodeRunRow = (method: string, input: unknown): Effect.Effect<RunRow, Run
       const invalidClaim = claim === undefined ||
         (claim === null && row.claimedAtMs !== null) ||
         (claim !== null && row.claimedAtMs === null)
+      if (invalidLineage(row.lineageId, row.roundOrdinal)) {
+        return Effect.fail(runStoreError(method, "decode_failed", "flows_runs row has invalid lineage", row))
+      }
       if (invalidOwner || invalidClaim || !isJsonString(row.stateJson)) {
         return Effect.fail(
           runStoreError(method, "decode_failed", "flows_runs row violates ownership invariants", row)
@@ -631,14 +639,11 @@ export const make: Effect.Effect<Service, never, DurableWriter | SqlClient.SqlCl
           const parentRunId = options?.parentRunId ?? null
           const lineageId = options?.lineageId ?? null
           const roundOrdinal = options?.roundOrdinal ?? null
-          const invalidLineage = (lineageId === null) !== (roundOrdinal === null) ||
-            (lineageId !== null && lineageId.length === 0) ||
-            (roundOrdinal !== null && (!Number.isSafeInteger(roundOrdinal) || roundOrdinal < 0))
           if (
             runId.length === 0 ||
             !isJsonString(stateJson) ||
             parentRunId?.length === 0 ||
-            invalidLineage
+            invalidLineage(lineageId, roundOrdinal)
           ) {
             return Effect.fail(
               invalidRunError("create", { runId, stateJson, parentRunId, lineageId, roundOrdinal })

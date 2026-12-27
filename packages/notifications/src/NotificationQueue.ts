@@ -200,8 +200,10 @@ const load = (
 const admissionSource = (id: string): JournalEvent.SourceId =>
   JournalEvent.SourceId.make(`/notifications/admission/${id}`)
 
-const drainSource = (boundary: string): JournalEvent.SourceId =>
-  JournalEvent.SourceId.make(`/notifications/drain/${boundary}`)
+// Replay looks up the (lineage, boundary) pair in the event payload, including
+// older events. Use a separate prefix so new keys cannot alias a legacy boundary.
+const drainSource = (input: DrainInput): JournalEvent.SourceId =>
+  JournalEvent.SourceId.make(`/notifications/drain-v2/${JSON.stringify([input.targetLineageId, input.boundary])}`)
 
 /**
  * Journal-backed production layer. Admission and drain evidence is written
@@ -315,7 +317,7 @@ export const layer: Layer.Layer<NotificationQueue, never, Journal.Journal> = Lay
           yield* journal.emitDurableUnfenced(
             new JournalEvent.Input({
               runId,
-              sourceId: drainSource(input.boundary),
+              sourceId: drainSource(input),
               sourceSeq: JournalEvent.SourceSeq.make(0),
               eventType: NotificationEvent.PromotedEventType,
               payload: {

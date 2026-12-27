@@ -24,6 +24,22 @@ describe("Regression", () => {
     expect(same.nondeterminism).toHaveLength(1)
   })
 
+  it("matches duplicate same-step scores independently of either input order", async () => {
+    const scores = [0.2, 0.8, 0.2]
+    const records = scores.map((score) => ({ ...baseline.records[0]!, score }))
+    const observations = scores.map((score) => run("old", score).observations[0]!)
+    for (const expected of [records, [records[1]!, records[0]!, records[2]!]]) {
+      for (const actual of [observations, [observations[0]!, observations[2]!, observations[1]!]]) {
+        const result = await Effect.runPromise(
+          Regression.compare({ version: 1, records: expected }, { ...run("old", 0), observations: actual })
+        )
+        expect(result.regressions).toEqual([])
+        expect(result.nondeterminism).toEqual([])
+        expect(result.missing).toEqual([])
+      }
+    }
+  })
+
   it("retains missing observations", async () => {
     const result = await Effect.runPromise(
       Regression.compare(baseline, { runId: "run", suite: "s", cases: [], observations: [] })

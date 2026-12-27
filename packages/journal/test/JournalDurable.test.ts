@@ -293,9 +293,9 @@ describe("SqlJournal durable emission across connections", () => {
       Layer.provideMerge(writerLayer(), NodeDatabase.layer({ filename }))
     )
 
-  const connection = (filename: string) =>
+  const connection = (filename: string, overrides: Partial<SqlJournal.SqlJournalOptions> = {}) =>
     Effect.map(
-      Layer.build(SqlJournal.layer({ ...options, capacity: 64 }).pipe(Layer.provide(migrated(filename)))),
+      Layer.build(SqlJournal.layer({ ...options, capacity: 64, ...overrides }).pipe(Layer.provide(migrated(filename)))),
       (context) => Context.get(context, Journal) as Service
     )
 
@@ -339,6 +339,39 @@ describe("SqlJournal durable emission across connections", () => {
             )
           })
         )
+      ),
+    30_000
+  )
+
+  it.effect(
+    "checks evicted source events against durable records after a restart",
+    () =>
+      withTempFile((filename) =>
+        Effect.gen(function*() {
+          const run = runId("evicted")
+          const source = sourceId("s")
+          const original = input(run, source, "created", { a: 1 }, sourceSeq(0))
+          yield* Effect.scoped(
+            Effect.gen(function*() {
+              const journal = yield* connection(filename, { sourceEventCache: 1 })
+              yield* journal.emitDurableUnfenced(original)
+              yield* journal.emitDurableUnfenced(input(run, source, "updated", 1, sourceSeq(1)))
+            })
+          )
+          yield* Effect.scoped(
+            Effect.gen(function*() {
+              const journal = yield* connection(filename, { sourceEventCache: 1 })
+              const retry = yield* journal.emitDurableUnfenced(original)
+              expect(retry).toEqual({ _tag: "Duplicate", seq: 0, sourceSeq: 0, status: "committed" })
+              const failure = yield* Effect.flip(
+                journal.emitDurableUnfenced(input(run, source, "created", { a: 2 }, sourceSeq(0)))
+              )
+              expect(failure).toMatchObject({ code: "idempotency_conflict" })
+              const page = yield* journal.entries({ runId: run, limit: 8 })
+              expect(page.entries.map((entry) => entry.seq)).toEqual([0, 1])
+            })
+          )
+        })
       ),
     30_000
   )
