@@ -141,6 +141,7 @@ describe("Capability", () => {
     [pattern("*", "**"), pattern("jj:*", "repository"), true],
     [pattern("jj:*", "repository/**"), pattern("jj:diff", "repository/one"), true],
     [pattern("fs:read", "src/**"), pattern("fs:write", "src/a.ts"), false],
+    [pattern("fs:read", "src/*"), pattern("fs:read", "src/*"), true],
     [pattern("fs:read", "src/*"), pattern("fs:read", "src/a.ts"), false],
     [pattern("fs:read", "src/**"), pattern("fs:read", "source/a.ts"), false]
   ])("conservatively checks subsumption", (left, right, expected) => {
@@ -190,6 +191,17 @@ describe("Capability", () => {
     expect(Capability.requiresIdempotencyKey("sealed")).toBe(false)
     expect(Capability.requiresIdempotencyKey("compensable")).toBe(false)
     expect(Capability.requiresIdempotencyKey("irreversible")).toBe(true)
+  })
+
+  it.each([
+    ["C:/Work", "C:../outside.txt", "irreversible"],
+    ["C:/Work", "C:..\\outside.txt", "irreversible"],
+    ["C:/Work", "D:file.txt", "irreversible"],
+    ["C:/Work", "C:", "irreversible"],
+    ["C:/Work", "src/a.ts", "compensable"],
+    ["/work", "D:file.txt", "compensable"]
+  ])("classifies drive-relative writes from %s to %s", (workspaceRoot, resource, expected) => {
+    expect(Capability.tierOf(capability("fs:write", resource), { workspaceRoot })).toBe(expected)
   })
 
   it.each([
