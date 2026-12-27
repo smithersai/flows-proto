@@ -251,6 +251,20 @@ jobs:
         run: jj git init --colocate
       - name: Ensure native search can run
         run: if (-not (Get-Command rg -ErrorAction SilentlyContinue)) { choco install ripgrep -y }
+      - name: Make the standalone pnpm binary available to Node child processes
+        shell: pwsh
+        run: |
+          # pnpm v11 adds its bin directory of CMD shims to PATH. Node's
+          # shell-free spawn needs the native executable from the same setup.
+          $native = Join-Path $env:PNPM_HOME 'pnpm.exe'
+          if (-not (Test-Path -LiteralPath $native)) {
+            $native = Join-Path $env:PNPM_HOME '../win-x64/pnpm.exe'
+          }
+          $dir = Split-Path -Parent (Resolve-Path -LiteralPath $native -ErrorAction Stop).Path
+          $env:Path = "$dir;$env:Path"
+          node -e "require('node:child_process').execFileSync('pnpm', ['--version'], {stdio: 'inherit'})"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir >> $env:GITHUB_PATH
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:
