@@ -155,19 +155,19 @@ const guardTarget = async (
 
 /** Pull the readable text out of an HTML page: no scripts, no styles, no tags. */
 export const extractReadableText = (html: string): string => {
-  const withoutBlocks = html
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ")
-    .replace(/<style\b[\s\S]*?<\/style\s*>/gi, " ")
-    .replace(/<noscript\b[\s\S]*?<\/noscript\s*>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-  const withoutTags = withoutBlocks.replace(/<[^>]*>/g, " ")
+  // Match left to right so a commented-out script cannot hide the rest of
+  // the page. A byte cap can cut off a block, a comment or a tag mid-attribute.
+  const withoutTags = html.replace(
+    /<!--[\s\S]*?(?:-->|$)|<(script|style|noscript)(?=[\s/>]|$)(?![^>]*\/>)[\s\S]*?(?:<\/\1\s*>|$)|<[a-z/!?][^>]*(?:>|$)/gi,
+    " "
+  )
   const decoded = withoutTags
     .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, "\"")
     .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&")
   return decoded.replace(/\s+/g, " ").trim().slice(0, BROWSER_FETCH_MAX_TEXT)
 }
 
@@ -205,29 +205,46 @@ const frameability = (headers: Headers): { frameable: boolean; blockReason: stri
   return { frameable: true, blockReason: null }
 }
 
-const readCapped = async (body: ReadableStream<Uint8Array>): Promise<string> => {
+const pageDecoder = (contentType: string): TextDecoder => {
+  const charset = /;\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1]
+  try {
+    return new TextDecoder(charset)
+  } catch {
+    return new TextDecoder()
+  }
+}
+
+const readCapped = async (
+  body: ReadableStream<Uint8Array>,
+  contentType: string,
+  signal: AbortSignal
+): Promise<string> => {
   const reader = body.getReader()
-  const chunks: Array<Uint8Array> = []
-  let received = 0
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    received += value.byteLength
-    chunks.push(value)
-    if (received >= BROWSER_FETCH_MAX_BYTES) {
-      await reader.cancel("size cap").catch(() => {})
-      break
+  const cancel = () => {
+    void reader.cancel(signal.reason).catch(() => {})
+  }
+  signal.addEventListener("abort", cancel, { once: true })
+  try {
+    const decoder = pageDecoder(contentType)
+    let remaining = BROWSER_FETCH_MAX_BYTES
+    let text = ""
+    for (;;) {
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) break
+      const bytes = value.subarray(0, remaining)
+      text += decoder.decode(bytes, { stream: true })
+      remaining -= bytes.byteLength
+      if (remaining === 0) {
+        void reader.cancel("size cap").catch(() => {})
+        break
+      }
     }
+    return text + decoder.decode()
+  } finally {
+    signal.removeEventListener("abort", cancel)
+    reader.releaseLock()
   }
-  const merged = new Uint8Array(Math.min(received, BROWSER_FETCH_MAX_BYTES))
-  let offset = 0
-  for (const chunk of chunks) {
-    const slice = chunk.subarray(0, Math.min(chunk.byteLength, merged.byteLength - offset))
-    merged.set(slice, offset)
-    offset += slice.byteLength
-    if (offset >= merged.byteLength) break
-  }
-  return new TextDecoder().decode(merged)
 }
 
 export interface BrowserFetchDeps {
@@ -256,72 +273,71 @@ export const browserFetch = async (
 
   let current = url
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const guarded = await guardTarget(current, deps.resolveHost)
-    if ("ok" in guarded) return guarded
-    if (deps.fetchImpl === undefined) {
-      return { ok: false, message: "Secure pinned egress is unavailable for the browser tool." }
-    }
-    const address = guarded.addresses[0]!
-    const timeout = AbortSignal.timeout(timeoutMs)
-    let response: Response
+    // One budget per hop, including resolution and the body. Injected
+    // dependencies may not react to abort, so bound each wait explicitly.
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort(new DOMException("Timed out", "TimeoutError"))
+        reject(controller.signal.reason)
+      }, timeoutMs)
+    })
+    const bounded = <T>(work: Promise<T>) => Promise.race([work, deadline])
     try {
-      response = await deps.fetchImpl(current.toString(), {
+      const guarded = await bounded(guardTarget(current, deps.resolveHost))
+      if ("ok" in guarded) return guarded
+      if (deps.fetchImpl === undefined) {
+        return { ok: false, message: "Secure pinned egress is unavailable for the browser tool." }
+      }
+      const address = guarded.addresses[0]!
+      const response = await bounded(deps.fetchImpl(current.toString(), {
         method: "GET",
         redirect: "manual",
-        signal: timeout,
+        signal: controller.signal,
         headers: {
           "user-agent": "smithers-browser",
           accept: "text/html,application/xhtml+xml,text/plain,text/markdown;q=0.8,*/*;q=0.5"
         }
-      }, address)
-    } catch (error) {
-      const timedOut = timeout.aborted
-      return {
-        ok: false,
-        message: timedOut
-          ? `Reading ${current.host} took too long and was stopped.`
-          : `Reading ${current.host} failed: ${error instanceof Error ? error.message : "unknown error"}`
+      }, address))
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location")
+        void response.body?.cancel().catch(() => {})
+        if (location === null) {
+          return { ok: false, message: `The page answered HTTP ${response.status} with nowhere to go.` }
+        }
+        if (hop === MAX_REDIRECTS) return { ok: false, message: "The page redirected too many times." }
+        try {
+          current = new URL(location, current)
+        } catch {
+          return { ok: false, message: "The page redirected somewhere unreadable." }
+        }
+        continue
       }
-    }
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location")
-      await response.body?.cancel()
-      if (location === null) {
-        return { ok: false, message: `The page answered HTTP ${response.status} with nowhere to go.` }
-      }
-      if (hop === MAX_REDIRECTS) return { ok: false, message: "The page redirected too many times." }
-      try {
-        current = new URL(location, current)
-      } catch {
-        return { ok: false, message: "The page redirected somewhere unreadable." }
-      }
-      continue
-    }
-    const contentType = response.headers.get("content-type") ?? ""
-    const { frameable, blockReason } = frameability(response.headers)
-    if (response.body === null) {
+      const contentType = response.headers.get("content-type") ?? ""
+      const { frameable, blockReason } = frameability(response.headers)
+      const raw = response.body === null ? "" : await bounded(readCapped(response.body, contentType, controller.signal))
+      const text = contentType.toLowerCase().includes("html")
+        ? extractReadableText(raw)
+        : raw.slice(0, BROWSER_FETCH_MAX_TEXT)
       return {
         ok: true,
         status: response.status,
         finalUrl: current.toString(),
         contentType,
-        text: "",
+        text,
         frameable,
         blockReason
       }
-    }
-    const raw = await readCapped(response.body)
-    const text = contentType.includes("html") || contentType.includes("xhtml")
-      ? extractReadableText(raw)
-      : raw.slice(0, BROWSER_FETCH_MAX_TEXT)
-    return {
-      ok: true,
-      status: response.status,
-      finalUrl: current.toString(),
-      contentType,
-      text,
-      frameable,
-      blockReason
+    } catch (error) {
+      return {
+        ok: false,
+        message: controller.signal.aborted
+          ? `Reading ${current.host} took too long and was stopped.`
+          : `Reading ${current.host} failed: ${error instanceof Error ? error.message : "unknown error"}`
+      }
+    } finally {
+      clearTimeout(timer)
     }
   }
   return { ok: false, message: "The page redirected too many times." }

@@ -159,13 +159,19 @@ export const renderAgentRuntimeContext = (context: AgentRuntimeContext): string 
   }
   const billing = context.billing
   if (billing !== undefined && billing !== null) {
-    lines.push(
-      billing.state === "unavailable" || billing.state === "unknown"
-        ? `- Balance: the billing service did not answer (${billing.state}) — say so rather than naming a figure.`
-        : `- Balance: $${billing.totalUsd ?? "0"} left; $${
-          billing.lifetimeChargedUsd ?? "0"
-        } spent across ${billing.chargeCount} turn(s). This IS the number — never state a different one.`
-    )
+    if (billing.state === "unavailable" || billing.state === "unknown") {
+      lines.push(
+        `- Balance: the billing service did not answer (${billing.state}) — say so rather than naming a figure.`
+      )
+    } else {
+      const { totalUsd = null, lifetimeChargedUsd = null, chargeCount } = billing
+      const left = totalUsd === null ? "amount left unknown" : `$${totalUsd} left`
+      const spent = lifetimeChargedUsd === null ? "amount spent unknown" : `$${lifetimeChargedUsd} spent`
+      const instruction = totalUsd === null || lifetimeChargedUsd === null
+        ? "Do not guess the missing amounts."
+        : "This IS the number — never state a different one."
+      lines.push(`- Balance: ${left}; ${spent} across ${chargeCount} turn(s). ${instruction}`)
+    }
   }
   if (context.worldState.documentCount === 0) {
     lines.push("- World state: no documents yet.")

@@ -131,6 +131,21 @@ describe("renderAgentRuntimeContext", () => {
     expect(rendered).toContain("Cannot see or control the host environment")
   })
 
+  test("distinguishes missing balance amounts from a confirmed zero", () => {
+    const line = (totalUsd: string | null, lifetimeChargedUsd: string | null, state = "ok") => {
+      const context = contextFixture({ billing: { state, totalUsd, lifetimeChargedUsd, chargeCount: 1 } })
+      return renderAgentRuntimeContext(AgentRuntimeContextSchema.parse(context)).split("\n").find((row) =>
+        row.startsWith("- Balance:")
+      )
+    }
+    expect(line("519", "3", "unavailable")).not.toContain("$")
+    expect(line(null, null)).toContain("unknown")
+    expect(line(null, null)).not.toContain("$")
+    expect(line("519", null)).toContain("$519 left; amount spent unknown")
+    expect(line(null, "3")).toContain("amount left unknown; $3 spent")
+    expect(line("0", "0")).toContain("$0 left; $0 spent across 1 turn(s)")
+  })
+
   test("renders an out-of-range timestamp as unknown instead of throwing", () => {
     // The boundary renders whatever crossed the wire; a bogus capturedAt must
     // not turn the turn into a misleading upstream failure.

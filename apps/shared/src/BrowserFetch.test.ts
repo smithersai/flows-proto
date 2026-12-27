@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { browserFetch, extractReadableText, isPublicAddress } from "./BrowserFetch"
+import { BROWSER_FETCH_MAX_BYTES, browserFetch, extractReadableText, isPublicAddress } from "./BrowserFetch"
 
 /*
  * The browser tool's hard guards (§2d): https only, public hosts only AFTER
@@ -251,10 +251,178 @@ describe("browserFetch guards", () => {
   })
 })
 
+describe("synthetic page responses", () => {
+  const url = "https://example.com/"
+  const resolveHost = async () => ["140.82.112.3"]
+  const timeout = { ok: false, message: "Reading example.com took too long and was stopped." } as const
+
+  test("a stream error after headers is a failure, even after partial text", async () => {
+    let first = true
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (first) controller.enqueue(new TextEncoder().encode("partial"))
+        else controller.error(new Error("connection reset"))
+        first = false
+      }
+    })
+    const outcome = await browserFetch(url, { resolveHost, fetchImpl: async () => new Response(body) })
+    expect(outcome).toEqual({ ok: false, message: "Reading example.com failed: connection reset" })
+    expect(body.locked).toBe(false)
+  })
+
+  test("a slow resolution times out before any request can start", async () => {
+    let finish!: (value: string[]) => void
+    let fetched = false
+    const outcome = await browserFetch(url, {
+      timeoutMs: 10,
+      resolveHost: () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      fetchImpl: async () => {
+        fetched = true
+        return okPage("late")
+      }
+    })
+    expect(outcome).toEqual(timeout)
+    finish(["140.82.112.3"])
+    await Bun.sleep(0)
+    expect(fetched).toBe(false)
+  })
+
+  test("the deadline covers a request that ignores cancellation", async () => {
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      timeoutMs: 10,
+      fetchImpl: () => new Promise(() => {})
+    })
+    expect(outcome).toEqual(timeout)
+  })
+
+  test("the deadline also covers a stalled body and stops its reader", async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("partial"))
+      },
+      cancel() {
+        cancelled = true
+      }
+    })
+    const outcome = await browserFetch(url, { resolveHost, timeoutMs: 10, fetchImpl: async () => new Response(body) })
+    expect(outcome).toEqual(timeout)
+    expect(cancelled).toBe(true)
+    expect(body.locked).toBe(false)
+  })
+
+  test("a body aborted by the request signal returns a timeout", async () => {
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      timeoutMs: 10,
+      fetchImpl: async (_, { signal }) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              signal?.addEventListener("abort", () => controller.error(signal.reason))
+            }
+          })
+        )
+    })
+    expect(outcome).toEqual(timeout)
+  })
+
+  test("a failed redirect cleanup still permits the next response", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        throw new Error("already closed")
+      }
+    })
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async (input) =>
+        input === url
+          ? new Response(body, { status: 302, headers: { location: "/next" } })
+          : okPage("ready")
+    })
+    expect(outcome.ok && outcome.text).toBe("ready")
+  })
+
+  test("uses the declared charset and falls back to UTF-8 for unsupported labels", async () => {
+    const latin = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async () =>
+        new Response(Uint8Array.of(99, 97, 102, 233), {
+          headers: { "content-type": "text/plain; Charset=\"iso-8859-1\"" }
+        })
+    })
+    expect(latin.ok && latin.text).toBe("café")
+    const fallback = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async () => okPage("café", { "content-type": "text/html; charset=unknown-encoding" })
+    })
+    expect(fallback.ok && fallback.text).toBe("café")
+  })
+
+  test("decodes a character split across chunks and stops at the byte cap", async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(0xc3))
+        controller.enqueue(Uint8Array.of(0xa9))
+        controller.enqueue(new TextEncoder().encode(" ".repeat(BROWSER_FETCH_MAX_BYTES - 2) + "outside"))
+      },
+      cancel() {
+        cancelled = true
+      }
+    })
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async () => new Response(body, { headers: { "content-type": "text/html" } })
+    })
+    expect(outcome.ok && outcome.text).toBe("é")
+    expect(cancelled).toBe(true)
+    expect(body.locked).toBe(false)
+  })
+
+  test("recognizes mixed-case HTML and preserves the original content type", async () => {
+    const contentType = "Text/HTML; Charset=UTF-8"
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async () => okPage("<h1>Hi</h1>", { "content-type": contentType })
+    })
+    expect(outcome.ok && outcome.text).toBe("Hi")
+    expect(outcome.ok && outcome.contentType).toBe(contentType)
+  })
+
+  test("a script cut off by the byte cap stays out of the text", async () => {
+    const outcome = await browserFetch(url, {
+      resolveHost,
+      fetchImpl: async () => okPage(`<h1>Hi</h1><script>${"x".repeat(BROWSER_FETCH_MAX_BYTES)}</script>`)
+    })
+    expect(outcome.ok && outcome.text.length).toBe(2)
+    expect(outcome.ok && outcome.text).toBe("Hi")
+  })
+})
+
 describe("extractReadableText", () => {
   test("strips scripts, styles, and tags; decodes entities; collapses whitespace", () => {
     expect(extractReadableText("<style>a{}</style><script>b()</script><h1>Hi &amp; bye</h1>  <p>there</p>")).toBe(
       "Hi & bye there"
     )
+  })
+
+  test("excludes truncated blocks, comments and tag attributes", () => {
+    for (const tail of ["<script>a()", "<style>a{}", "<noscript>extra", "<!-- note", "<img src=\"data:abc"]) {
+      expect(extractReadableText(`<h1>Hi</h1>${tail}`)).toBe("Hi")
+    }
+  })
+
+  test("keeps text after a comment, a self-closing element and a custom element", () => {
+    expect(extractReadableText("<!-- <script> --><script src=\"a.js\"/><style-guide>kept</style-guide>")).toBe("kept")
+    expect(extractReadableText("<p>1 < 2</p>")).toBe("1 < 2")
+  })
+
+  test("decodes escaped entities only once", () => {
+    expect(extractReadableText("<p>&amp;lt;div&amp;gt;</p>")).toBe("&lt;div&gt;")
   })
 })

@@ -13,6 +13,8 @@ const cwd = "apps/shared"
 
 /** The contract sources both apps import. */
 const sources = Smithers.glob("//apps/shared/src/**/*.ts")
+// The tests both import JSON modules and read the captured CLI envelopes from disk.
+const fixtures = Smithers.glob("//apps/shared/fixtures/**/*.json")
 
 /**
  * Checks the contract against its own tsconfig.
@@ -22,7 +24,7 @@ const sources = Smithers.glob("//apps/shared/src/**/*.ts")
  */
 export const check = Smithers.Typecheck({
   packageManager,
-  srcs: [sources],
+  srcs: [sources, fixtures],
   deps: [],
   tsconfig: Smithers.file("tsconfig.json"),
   buildMode: false,
@@ -39,7 +41,7 @@ export const check = Smithers.Typecheck({
 export const unitTests = Smithers.NodeTest({
   runtime: bunRuntime,
   runner: Smithers.testSuite(["src"]),
-  srcs: [sources],
+  srcs: [sources, fixtures],
   deps: [],
   cwd
 })
