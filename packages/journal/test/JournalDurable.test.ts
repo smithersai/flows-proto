@@ -305,8 +305,8 @@ describe("SqlJournal durable emission across connections", () => {
   // (Effect-TS/effect#7235, fixed by Effect-TS/effect#7236 and first released
   // in effect@4.0.0-rc.109 — this workspace pins rc.108, so it is still live).
   // `withWriteRetry` classifies that defect as transient write contention and
-  // retries it, so this holds as a real assertion.
-  it.effect(
+  // retries it. Use the live clock so retry sleeps advance during contention.
+  it.live(
     "emitDurable never collides when two connections write one run concurrently",
     () =>
       withTempFile((filename) =>
@@ -329,10 +329,19 @@ describe("SqlJournal durable emission across connections", () => {
               Effect.provide(
                 Effect.gen(function*() {
                   const sql = yield* Effect.service(SqlClient.SqlClient)
-                  const rows = yield* seqsOf(sql, run)
+                  const rows = yield* sql<
+                    { readonly seq: number; readonly source_id: string; readonly event_type: string }
+                  >`
+                    SELECT seq, source_id, event_type FROM flows_journal_events WHERE run_id = ${run} ORDER BY seq ASC
+                  `
                   expect(rows.map((row) => row.seq)).toEqual(
                     Array.from({ length: writes * 2 }, (_, index) => index)
                   )
+                  for (const source of ["left", "right"]) {
+                    expect(rows.filter((row) => row.source_id === source).map((row) => row.event_type)).toEqual(
+                      Array.from({ length: writes }, (_, index) => `${source}${index}`)
+                    )
+                  }
                 }),
                 migrated(filename)
               )
