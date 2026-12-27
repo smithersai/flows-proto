@@ -83,7 +83,7 @@ export interface Report {
   readonly inconclusive: ReadonlyArray<Observation>
 }
 
-const key = (caseName: string, scorer: string): string => `${caseName}\u0000${scorer}`
+const key = (caseName: string, scorer: string): string => JSON.stringify([caseName, scorer])
 const validTolerance = (value: number): boolean => Number.isFinite(value) && value >= 0
 const compareText = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 

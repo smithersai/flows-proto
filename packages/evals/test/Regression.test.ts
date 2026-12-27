@@ -58,6 +58,32 @@ describe("Regression", () => {
     expect(result.missing).toEqual([{ side: "baseline", case: "c", scorer: "x", stepKey: "old" }])
   })
 
+  it("never pairs different case and scorer tuples containing a null character", async () => {
+    // Each split yields the same string if the two names are joined with a null character.
+    const parts = ["a", "", "b", "🌱", "c"]
+    const names = parts.slice(1).map((_, i) => ({
+      case: parts.slice(0, i + 1).join("\u0000"),
+      scorer: parts.slice(i + 1).join("\u0000")
+    }))
+    for (const left of names) {
+      for (const right of names) {
+        if (left === right) continue
+        const actual = run("new", 0.1)
+        const report = await Effect.runPromise(
+          Regression.compare(
+            { ...baseline, records: [{ ...baseline.records[0]!, ...left }] },
+            { ...actual, observations: [{ ...actual.observations[0]!, ...right }] }
+          )
+        )
+        expect(report.regressions).toEqual([])
+        expect(report.missing).toEqual([
+          { side: "run", ...left, stepKey: "old" },
+          { side: "baseline", ...right, stepKey: "new" }
+        ])
+      }
+    }
+  })
+
   it("retains missing observations", async () => {
     const result = await Effect.runPromise(
       Regression.compare(baseline, { runId: "run", suite: "s", cases: [], observations: [] })
