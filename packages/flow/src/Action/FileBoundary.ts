@@ -39,11 +39,10 @@ export const FileBoundary = Schema.Struct({
    * but only when it was declared, and a declared removal is what makes an
    * absent path legitimate rather than a crash mid-execution.
    *
-   * Optional with an empty default, so boundaries persisted before it keep
-   * decoding. Disjoint from {@link writeSet}: a path cannot be both promised
-   * and disclaimed. Workspace-relative like every other declared path —
-   * replay acts on a removal by deleting it, so an absolute or upward
-   * spelling would hand evidence an eraser aimed outside the workspace.
+   * Older boundaries decode with this field absent. Validation treats
+   * that absence as an empty list. A path cannot appear in both this list
+   * and {@link writeSet}. Replay deletes these paths, so each must stay
+   * within the workspace.
    */
   removes: Schema.optional(Schema.Array(FileSet.Pattern)),
   /** Whether undeclared access is rejected immediately or validated later. */

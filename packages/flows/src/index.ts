@@ -19,8 +19,8 @@
  *
  * Depend on the individual `@smthrs/*` packages instead when you want a
  * narrower dependency footprint — this barrel is a convenience, not a new
- * seam. The only API of its own is {@link namespaces}, the runtime list of
- * the re-exported namespace names.
+ * seam. The root entry point defines {@link namespaces}, the runtime list
+ * of re-exported namespace names.
  *
  * The one exception is `@smthrs/flow`: the authoring model is re-exported
  * *flat*, so `Flow`, `Action`, `RetryPolicy`, `DurableDeferred`,
