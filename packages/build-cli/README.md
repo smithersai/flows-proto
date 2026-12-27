@@ -69,7 +69,8 @@ Endpoints must use HTTPS and `tokenEnv` defaults to `SMITHERS_CACHE_TOKEN`.
 `SMITHERS_CACHE_URL` overrides the declared endpoint. Token values are read only
 from the named environment variable and are removed before target tools spawn.
 
-The CLI reads through HTTP `/ac`: local hits avoid the network, remote hits
-hydrate local JSON, and puts publish to both tiers. A remote failure warns once
-and disables the remote for the rest of the process; `409` conflicts warn but
-do not fail the run.
+The CLI reads through HTTP `/ac`. Local hits avoid the network and remote
+hits populate the local cache. Publications above 1 MiB stay local. The next
+eligible entry still uses the remote. A remote failure warns once and disables
+the remote for the rest of the process. A `409` conflict produces a warning
+and the run continues.

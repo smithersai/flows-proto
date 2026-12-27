@@ -1249,9 +1249,8 @@ class RemoteStore {
         recordedRunId: `smthrs:${createHash("sha256").update(result.label, "utf8").digest("hex")}`,
         recordedEventSeq: 0
       })
-      if (Buffer.byteLength(body, "utf8") > remoteEntryLimit) {
-        throw new RangeError(`remote cache request exceeds its ${remoteEntryLimit}-byte limit`)
-      }
+      // A local entry can exceed the remote ceiling. Skip just this upload.
+      if (Buffer.byteLength(body, "utf8") > remoteEntryLimit) return
       const status = await withDeadline("put", this.timeouts.put, async (signal) => {
         const response = await this.fetch(this.url(key), {
           method: "PUT",
