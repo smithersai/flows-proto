@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Node and Bun snapshots preserve the description when no message is supplied.
+  The CLI adapter requests plain text, keeps option-like values intact and
+  decodes UTF-8 across stream chunks. Synchronous spawn failures return a
+  `JjError`, and missing revisions named `conflict-fix` report `invalid_ref`.
+- Browser workspace creation rejects an empty revision before accessing the
+  filesystem or loading the module.
+
 ### Changed
 
 - `Jj`'s error channel is now honest about the capability kernel: every method

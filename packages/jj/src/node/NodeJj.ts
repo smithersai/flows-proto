@@ -25,14 +25,14 @@ interface Output {
 
 const classify = (method: string, output: Output): JjError => {
   const text = `${output.stderr}\n${output.stdout}`.toLowerCase()
-  const code: JjError["code"] = text.includes("conflict")
-    ? "conflict"
-    : text.includes("no such revision") || text.includes("revision not found") || text.includes("doesn't exist")
-        // A malformed revision ("Failed to parse revset: Syntax error") is an
-        // invalid ref, exactly as the wasm layer classifies it — the code is
-        // durable identity in journals, so the two layers must agree.
-        || text.includes("failed to parse revset")
+  // A missing revision may itself be named "conflict". Prefer the specific
+  // refusal and match diagnostic words, not paths such as conflict.txt.
+  const invalidRef = text.includes("no such revision") || text.includes("revision not found")
+    || text.includes("doesn't exist") || text.includes("failed to parse revset")
+  const code: JjError["code"] = invalidRef
     ? "invalid_ref"
+    : /(?:^|\s)conflict(?:s|ed|ing)?(?=:|[.,!?]?(?:\s|$))/.test(text)
+    ? "conflict"
     : "unknown"
   return new JjError({ code, message: `jj ${method}: ${output.stderr.trim() || output.stdout.trim()}` })
 }
@@ -51,14 +51,20 @@ const requireRevision = (method: string, revision: string): Effect.Effect<string
 /** Runs `jj` with argv (never a shell string) in `cwd`. */
 const jj = (method: string, args: ReadonlyArray<string>, cwd?: string): Effect.Effect<string, JjError> =>
   Effect.callback<Output, JjError>((resume) => {
-    const child = ChildProcess.spawn("jj", [...args], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    let child: ChildProcess.ChildProcess
+    try {
+      child = ChildProcess.spawn("jj", ["--color=never", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    } catch (cause) {
+      resume(Effect.fail(new JjError({ code: "unknown", message: `jj ${method}: could not start jj`, cause })))
+      return
+    }
     let stdout = ""
     let stderr = ""
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8")
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk
     })
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8")
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk
     })
     child.on("error", (error: NodeJS.ErrnoException) =>
       resume(Effect.fail(
@@ -79,37 +85,38 @@ const jj = (method: string, args: ReadonlyArray<string>, cwd?: string): Effect.E
 // == operations
 
 /**
- * `jj` snapshots the working copy on every command, so a snapshot is a describe
- * of the current change followed by a `new` to open a fresh one. The change id
- * returned is the one just closed — the state callers will `restore` to.
+ * The log command snapshots the working copy. Only describe the change when
+ * given a message, since a bare describe opens an editor. Read the current
+ * change id before opening a fresh change.
  */
 const snapshot = (message?: string) =>
-  jj("snapshot", message === undefined ? ["describe", "--quiet"] : ["describe", "-m", message, "--quiet"]).pipe(
-    Effect.andThen(jj("snapshot", ["log", "-r", "@", "--no-graph", "-T", "change_id.short()"])),
-    Effect.tap(() => jj("snapshot", ["new", "--quiet"])),
-    Effect.map((changeId) => ({ changeId: changeId.trim() }))
-  )
+  Effect.gen(function*() {
+    if (message !== undefined) yield* jj("snapshot", ["describe", `--message=${message}`, "--quiet"])
+    const changeId = yield* jj("snapshot", ["log", "-r", "@", "--no-graph", "-T", "change_id.short()"])
+    yield* jj("snapshot", ["new", "--quiet"])
+    return { changeId: changeId.trim() }
+  })
 
 const restore = (changeId: string) =>
   Effect.asVoid(
-    Effect.flatMap(requireRevision("restore", changeId), (revision) => jj("restore", ["restore", "--from", revision]))
+    Effect.flatMap(requireRevision("restore", changeId), (revision) => jj("restore", ["restore", `--from=${revision}`]))
   )
 
 const diff = (from: string, to: string) =>
   Effect.flatMap(
     Effect.all([requireRevision("diff", from), requireRevision("diff", to)]),
-    ([fromRevision, toRevision]) => jj("diff", ["diff", "--from", fromRevision, "--to", toRevision, "--git"])
+    ([fromRevision, toRevision]) => jj("diff", ["diff", `--from=${fromRevision}`, `--to=${toRevision}`, "--git"])
   )
 
 const workspaceAdd = (name: string, path: string, revision?: string) =>
   Effect.asVoid(
     revision === undefined
-      ? jj("workspaceAdd", ["workspace", "add", "--name", name, path])
+      ? jj("workspaceAdd", ["workspace", "add", `--name=${name}`, "--", path])
       : Effect.flatMap(requireRevision("workspaceAdd", revision), (pinned) =>
-        jj("workspaceAdd", ["workspace", "add", "--name", name, "--revision", pinned, path]))
+        jj("workspaceAdd", ["workspace", "add", `--name=${name}`, `--revision=${pinned}`, "--", path]))
   )
 
-const workspaceForget = (name: string) => Effect.asVoid(jj("workspaceForget", ["workspace", "forget", name]))
+const workspaceForget = (name: string) => Effect.asVoid(jj("workspaceForget", ["workspace", "forget", "--", name]))
 
 const status = () => jj("status", ["status"])
 

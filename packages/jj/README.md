@@ -49,6 +49,10 @@ const program = Effect.gen(function*() {
 Effect.runPromise(program)
 ```
 
+On Node and Bun, `snapshot()` keeps the current description without opening
+an editor. Pass `snapshot(message)` to set it, including an empty string to
+clear it. The adapter requests plain text from jj for IDs, status and patches.
+
 The tag key and the error `_tag` are durable identity: step keys digest the
 resolved service set and `JjError` round-trips through the journal, so
 renaming either invalidates recorded runs.
@@ -112,8 +116,14 @@ does not own the mount and never syncs for you.
   jj _can_ open these repos (`jj debug init-simple` creates the same shape).
   Upstream calls the Simple backend a testing backend and does not promise
   on-disk format stability; the `vendor/jj` pin is what freezes the format.
-- **Auto-init.** `snapshot` initializes a repo at the workspace root if none
-  exists. `NodeJj` fails in a directory that is not a workspace.
+- **Auto-init.** Both `snapshot` and `status` can initialize a repository at
+  the workspace root. `NodeJj` requires an existing workspace.
+- **Symlinks.** Browser snapshots of a symlink to a file capture the file's
+  contents. Restoring that snapshot creates a regular file.
+- **Pinned workspaces.** An empty revision fails with `invalid_ref` before
+  creating a lane. For a nonempty revision, the browser adds the lane and
+  then restores it to that revision. If the restore fails, the lane can
+  remain registered and its directory can remain on disk.
 - **Synchronous and on the calling thread.** Each operation runs the wasm to
   completion — no incremental progress, and interruption waits for the op to
   finish, the same posture as `BrowserChildProcessSpawner`. Hosts that care
