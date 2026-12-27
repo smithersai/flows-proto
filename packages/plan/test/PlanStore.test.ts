@@ -77,6 +77,37 @@ describe("PlanStore", () => {
       expect(Option.getOrThrow(read)).toEqual(grown)
     }))
 
+  it.effect("rejects skipped and stale generations without leaving nodes or edges", () =>
+    Effect.gen(function*() {
+      const base = yield* withCrypto(samplePlan())
+      const first = yield* withCrypto(
+        Plan.append(base, [draft("first", { inputs: [{ _tag: "Pending", from: "child" }] })])
+      )
+      const second = yield* withCrypto(
+        Plan.append(first, [draft("second", { inputs: [{ _tag: "Pending", from: "first" }] })])
+      )
+      const stale = yield* withCrypto(
+        Plan.append(base, [draft("stale", { inputs: [{ _tag: "Pending", from: "child" }] })])
+      )
+      yield* withStore((store) =>
+        Effect.gen(function*() {
+          const sql = yield* SqlClient.SqlClient
+          yield* store.record(base, 1)
+          const otherBase = { ...first, baseDigest: first.digest }
+          expect(yield* Effect.flip(store.append(otherBase))).toMatchObject({ code: "constraint" })
+          expect(yield* Effect.flip(store.append(second))).toMatchObject({ code: "constraint" })
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(base)
+          yield* store.append(first)
+          expect(yield* Effect.flip(store.append(stale))).toMatchObject({ code: "constraint" })
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(first)
+          const edges = yield* sql`SELECT * FROM flows_plan_edges WHERE to_node IN ('stale', 'second')`
+          expect(edges).toHaveLength(0)
+          yield* store.append(second)
+          expect(Option.getOrThrow(yield* store.get(base.planId))).toEqual(second)
+        })
+      )
+    }))
+
   it.effect("returns none for a plan that was never recorded", () =>
     Effect.gen(function*() {
       expect(yield* withStore((store) => store.get("absent"))).toEqual(Option.none())
