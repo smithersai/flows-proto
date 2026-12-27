@@ -472,7 +472,6 @@ export const make = (
       Effect.gen(function*() {
         const cron = yield* Cron.parse(trigger.cron, trigger.timezone)
         const observed = (yield* Ref.get(observedAt)).get(trigger.id)
-        yield* Ref.update(observedAt, (current) => new Map(current).set(trigger.id, now))
         if (observed === undefined) {
           if (trigger.lastFiredAt === undefined) {
             return [Cron.previousAtOrBefore(cron, new Date(now)).getTime()]
@@ -496,7 +495,10 @@ export const make = (
           cron
         )
         return [...backlog, current].map((occurrence) => occurrence.getTime())
-      })
+      }).pipe(
+        // A failed catch-up calculation must leave the backlog visible on the next poll.
+        Effect.tap(() => Ref.update(observedAt, (current) => new Map(current).set(trigger.id, now)))
+      )
 
     const processTrigger = (
       trigger: Registered,

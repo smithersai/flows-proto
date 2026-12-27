@@ -461,6 +461,33 @@ describe("Scheduler", () => {
     expect(calls).not.toContain("approve")
   })
 
+  it("keeps reporting an over-bound backlog until it can be handled", async () => {
+    const results: Array<TriggerStore.Result> = []
+    const runner = runnerFixture()
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* seed(store, { ...trigger("skip", "all"), maxCatchUp: 1 }, runner, "skipped")
+            const scheduler = yield* Scheduler.make().pipe(
+              Effect.provideService(Scheduler.Runner, runner.service)
+            )
+
+            for (const now of [3 * hour, 3 * hour, 4 * hour]) {
+              yield* TestClock.setTime(now)
+              const result = yield* Effect.result(scheduler.runOnce)
+              expect(result).toMatchObject({ _tag: "Failure", failure: { code: "catch_up_bound_exceeded" } })
+            }
+          })
+        ),
+        results
+      )
+    )
+    expect(runner.starts).toHaveLength(0)
+    expect(results.map((result) => result.occurrence)).toEqual([0])
+  })
+
   it("fires the current occurrence on a newly registered trigger's first poll", async () => {
     const results: Array<TriggerStore.Result> = []
     const runner = runnerFixture()

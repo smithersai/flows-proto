@@ -671,6 +671,39 @@ describe("SqlTimeTravelStore.createFork", () => {
       }
     }))
 
+  it.effect("forks one lineage and preserves journal entries written before lineage tagging", () =>
+    Effect.gen(function*() {
+      const result = yield* run((store, sql) =>
+        Effect.gen(function*() {
+          yield* insertRun(sql, "parent")
+          yield* sql`
+            INSERT INTO flows_journal_events
+              (run_id, seq, event_id, source_id, source_seq, emitted_at_ms, event_type, payload_json, meta_json)
+            VALUES
+              ('parent', 0, 'old', 'src', 0, 0, 'event', '{}', '{}'),
+              ('parent', 1, 'other', 'src', 1, 0, 'event', '{}', '{"lineageId":"other"}'),
+              ('parent', 2, 'main', 'src', 2, 0, 'event', '{}', '{"lineageId":"main"}')
+          `
+          yield* sql`
+            INSERT INTO flows_time_travel_snapshots (run_id, lineage_id, seq, change_id)
+            VALUES ('parent', 'other', 1, 'other-1'), ('parent', 'main', 2, 'main-2')
+          `
+          const fork = yield* store.createFork("parent", { lineageId: "main", seq: 2 })
+          const events = yield* sql<{ readonly seq: number }>`
+            SELECT seq FROM flows_journal_events WHERE run_id = ${fork.runId} AND event_type = 'event' ORDER BY seq
+          `
+          return {
+            seqs: events.map((row) => row.seq),
+            main: yield* store.snapshotAt(fork.runId, { lineageId: "main", seq: 2 }),
+            other: yield* store.snapshotAt(fork.runId, { lineageId: "other", seq: 2 })
+          }
+        })
+      )
+      expect(result.seqs).toEqual([0, 2])
+      expect(result.main?.changeId).toBe("main-2")
+      expect(result.other).toBeUndefined()
+    }))
+
   it.effect("derives state and attempts AT the frame, marks the fork, and numbers repeated forks", () =>
     Effect.gen(function*() {
       const result = yield* run((store, sql) =>
