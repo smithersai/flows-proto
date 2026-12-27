@@ -44,22 +44,36 @@ export interface Input {
   readonly context: ReadonlyArray<string>
 }
 
+const contextLine = (part: unknown): string => {
+  try {
+    if (typeof part !== "object" || part === null) return String(part)
+    return JSON.stringify(part) ?? "[object Object]"
+  } catch {
+    // Direct callers can pass non-JSON data. Keep the other lines intact.
+    return "[object Object]"
+  }
+}
+
 /**
  * Normalizes an author call's payload into its context lines: scripts call
- * the author entry with `{ context: [...] }`, and anything else — a script
- * passing garbage stays a journaled observation, never a crash — normalizes
- * to no context.
+ * the author entry with `{ context: [...] }`. Keep strings verbatim and
+ * encode arrays and records as JSON. Missing or unreadable context yields
+ * no lines.
  *
  * @category constructors
  * @since 0.1.0
  * @slop
  */
 export const contextOf = (payload: unknown): ReadonlyArray<string> => {
-  if (typeof payload === "object" && payload !== null && "context" in payload) {
-    const context = (payload as { readonly context: unknown }).context
-    if (Array.isArray(context)) return context.map((part) => String(part))
+  try {
+    if (typeof payload === "object" && payload !== null && "context" in payload) {
+      const context = payload.context
+      if (Array.isArray(context)) return Array.from(context, contextLine)
+    }
+    return []
+  } catch {
+    return []
   }
-  return []
 }
 
 /**

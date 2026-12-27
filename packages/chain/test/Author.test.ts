@@ -63,4 +63,37 @@ describe("Author", () => {
     expect(Author.contextOf(null)).toEqual([])
     expect(Author.contextOf("garbage")).toEqual([])
   })
+
+  it("keeps each structured context item as a single JSON line", () => {
+    const context: ReadonlyArray<unknown> = [
+      "as\nwritten",
+      { files: ["a.ts"] },
+      [1, [null, true]],
+      { toString: 1 },
+      null
+    ]
+    expect(Author.contextOf({ context })).toEqual([
+      "as\nwritten",
+      "{\"files\":[\"a.ts\"]}",
+      "[1,[null,true]]",
+      "{\"toString\":1}",
+      "null"
+    ])
+  })
+
+  it("preserves surrounding lines when a non-JSON item cannot be represented", () => {
+    const cycle: Array<unknown> = []
+    cycle.push(cycle)
+    const context = ["before", cycle, { toJSON: () => undefined }, "after"]
+    expect(Author.contextOf({ context })).toEqual(["before", "[object Object]", "[object Object]", "after"])
+  })
+
+  it("treats an unreadable context as absent", () => {
+    const payload = {
+      get context() {
+        throw new Error("unavailable")
+      }
+    }
+    expect(Author.contextOf(payload)).toEqual([])
+  })
 })

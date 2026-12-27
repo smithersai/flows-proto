@@ -18,6 +18,12 @@
 - Rewrote the `@smthrs/capability` import specifiers to
   `@smthrs/capability`.
 
+### Fixed
+
+- Preserve records and arrays as JSON in author context.
+- Read whole `flow` fences with LF or CRLF, retain shorter nested fences,
+  and reject blank or ambiguous blocks.
+
 ## 0.0.0
 
 - Initial slice: journal event vocabulary, call keys, trampoline outcomes,

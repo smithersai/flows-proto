@@ -27,6 +27,12 @@ console.log(result)
 
 The result is `{ _tag: "Done", value: "ready" }`. The mock supplies one fenced flow block, so this run needs no provider or external tools. Use the in-process runner only for trusted scripts. The [runner tests](test/RunnerConformance.test.ts) compare it with the QuickJS implementation.
 
+## Author input and output
+
+Each item in `{ context: [...] }` becomes one string in the author input. Strings pass through unchanged. Records and arrays become JSON text, so a handoff like `{ files: ["a.ts"] }` retains the file list.
+
+Return one nonempty `flow` block. Put the opening and closing fences on their own lines. If the body contains triple-backtick fences, use four backticks around the outer block. The closing fence must be at least as long as the opening fence. Extraction accepts LF and CRLF and preserves whitespace and line endings inside the body.
+
 ## Replay and resume
 
 `Journal.layerMemory(initial)` snapshots the initial event array when the layer is created. To resume, pass the events from a previous `journal.read` to a new layer. A completed chain returns its recorded outcome without another author call. Appending with a stale expected position fails with `journal_conflict`.

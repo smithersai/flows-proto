@@ -42,4 +42,33 @@ describe("Script", () => {
       expect(extraction.reason).toContain("2")
     }
   })
+
+  it("preserves body whitespace and internal line endings exactly", () => {
+    const text = "  first \r\nsecond\nthird  \r\n"
+    const raw = ["prose", "  ```flow \t", text, " ````\t", "more prose"].join("\r\n")
+    expect(Script.extract(raw)).toEqual({ _tag: "Extracted", script: Script.make(text) })
+  })
+
+  it("keeps shorter embedded fences inside a longer flow block", () => {
+    const text = ["before", "```js", "example", "```", "```flow", "nested", "```", "after"].join("\n")
+    const raw = ["````flow", text, "````"].join("\n")
+    expect(Script.extract(raw)).toEqual({ _tag: "Extracted", script: Script.make(text) })
+  })
+
+  it("requires an entire closing line", () => {
+    const text = "before\n```js\n``` trailing prose\nafter"
+    expect(Script.extract(flow(text))).toEqual({ _tag: "Extracted", script: Script.make(text) })
+  })
+
+  it.each([
+    "inline ```flow\ntext\n```",
+    "```flow\ntext\n``` trailing",
+    "````flow\ntext\n```",
+    "```flow\n```",
+    flow(" \t"),
+    "```flow\nfirst\n```flow\nsecond\n```",
+    "```flow\nfirst\n```\n```flow\nsecond"
+  ])("rejects malformed or ambiguous flow text %j", (raw) => {
+    expect(Script.extract(raw)._tag).toBe("Rejected")
+  })
 })
