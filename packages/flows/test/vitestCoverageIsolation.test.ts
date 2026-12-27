@@ -598,12 +598,6 @@ describe("vitest coverage isolation conformance", () => {
       // returned are both unreachable by construction.
       "plan/src/FileSet.ts": 2,
       "plan/src/internal/node.ts": 1,
-      // Two unreachable-by-construction fallbacks in the plan compiler. Plan
-      // order closes every dependency before its dependent, so the
-      // transitive-closure fallback is unreachable; and the reader-after-writer
-      // pass walks an edge map keyed by every node of the plan, whose values
-      // hold node ids only, so its `edges.get(current)` lookup always hits.
-      "plan/src/Plan.ts": 2,
       // Every `flows_plans` column carries a CHECK constraint, so a row that
       // fails the row decode cannot be written.
       "plan/src/PlanStore.ts": 1,
