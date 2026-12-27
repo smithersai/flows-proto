@@ -11,8 +11,8 @@ rather than a corruption, and admission is gated the same way for normal
 execution, replay, and speculation validation alike.
 
 It shares nothing with the journal or the run store beyond the database
-underneath, which is why it is its own package and depends only on
-`@smthrs/database`.
+underneath. It uses `@smthrs/database` for storage and `@smthrs/canonical` for
+result encoding.
 
 ```sh
 pnpm add @smthrs/step-cache
@@ -23,10 +23,20 @@ pnpm add @smthrs/step-cache
 The root exports these namespaces, also available from matching
 `@smthrs/step-cache/*` subpaths.
 
-| Namespace    | Public exports                                                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CacheStore` | `CacheStoreErrorCode`, `CacheStoreError`, `CacheEntry`, and `PutResult`; `Service` / `CacheStore` operations `get`, `put`, and `evict`; `make`, `makeNoop`, `layerNoop`, and SQL `layer`. |
-| `Migrations` | `set` (the namespaced migration set for `flows_step_cache`), `run`, and prerequisite `layer`.                                                                                             |
+| Namespace            | Public exports                                                                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CacheStore`         | `CacheEntry`, `GetOptions`, `EvictOptions`, `PutResult`, `CacheStoreErrorCode`, `CacheStoreError`, `Service`, `CacheStore`, `make`, `makeNoop`, `layerNoop`, and SQL `layer`. |
+| `CacheStoreMetrics`  | Lookup counters `lookups`, `hit`, `miss` and recording counters `puts`, `put`.                                                                                                |
+| `CombinedCacheStore` | `Options`, `make` and `layer` for local-first lookups and remote publication.                                                                                                 |
+| `Migrations`         | `set` (the head and recorded ledger), `run` and prerequisite `layer`.                                                                                                         |
+| `RemoteCacheStore`   | `Options`, `make` and `layer` for HTTP-backed entries.                                                                                                                        |
+
+The SQL store exposes `get`, `put` and `evict`. With `recordedBy`, `get` checks
+the recorded event first and falls back to the current head. A combined store
+consults the remote tier only after a local miss. An exact remote replay hit
+goes through the local store's optional `record` operation, which keeps it in
+the ledger without changing the head. Stores without `record` skip this write.
+A remote fallback can populate the head.
 
 The root is written against the driver-neutral `@smthrs/database` contract and
 bundles for the browser. The test double binds a Node SQLite database, so it
@@ -41,11 +51,15 @@ one database; `@smthrs/engine-store/Migrations` composes all four migration
 sets, and `@smthrs/engine-store/test/TestStores` is the in-memory bundle.
 
 ```ts
+import { DurableWriter } from "@smthrs/database"
 import * as NodeDatabase from "@smthrs/database/node/NodeDatabase"
 import { CacheStore, Migrations } from "@smthrs/step-cache"
 import { Effect, Layer } from "effect"
 
-const database = NodeDatabase.layer({ filename: "flows.db" })
+const database = Layer.provideMerge(
+  DurableWriter.layer(),
+  NodeDatabase.layer({ filename: "flows.db" })
+)
 const cache = CacheStore.layer.pipe(
   Layer.provide(Layer.provideMerge(Migrations.layer, database))
 )

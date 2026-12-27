@@ -365,7 +365,7 @@ describe("CacheStore", () => {
       }
     }))
 
-  it.effect("rejects a malformed eviction fence with invalid_cache and no DELETE", () =>
+  it.effect("rejects malformed lookup and eviction fences without falling back to the head or deleting it", () =>
     Effect.gen(function*() {
       // The fence is a compare-and-swap the caller supplies at runtime. A value
       // that can name no row is a caller defect, and reporting it as an ordinary
@@ -390,10 +390,15 @@ describe("CacheStore", () => {
             malformed,
             (ifRecordedBy) => Effect.exit(store.evict(entry.keyDigest, { ifRecordedBy })).pipe(Effect.map(outcomeOf))
           )
+          const lookups = yield* Effect.forEach(
+            malformed,
+            (recordedBy) =>
+              Effect.flip(store.get(entry.keyDigest, { recordedBy })).pipe(Effect.map((failure) => failure.code))
+          )
           const rows = yield* sql<{ readonly count: number }>`
         SELECT count(*) AS count FROM flows_step_cache
       `
-          return { outcomes, count: rows[0]!.count }
+          return { outcomes, lookups, count: rows[0]!.count }
         }),
         recordingDatabase(deletes)
       )
@@ -402,6 +407,7 @@ describe("CacheStore", () => {
       // An eviction that could never have matched fails, and is never reported
       // as an ordinary miss.
       expect(result.outcomes).toEqual(Array.from({ length: 5 }, () => "invalid_cache"))
+      expect(result.lookups).toEqual(result.outcomes)
       // The row the fence could not name is untouched.
       expect(result.count).toBe(1)
     }))
