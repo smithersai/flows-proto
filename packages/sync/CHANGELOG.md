@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- The sync client now reads the next bootstrap page from the last consumed
+  position. Previously it could deliver the preceding page twice.
 - Keep the first cursor for a run when a read request contains duplicates and
   the page returns no entries for that run.
 
