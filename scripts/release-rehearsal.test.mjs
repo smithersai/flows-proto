@@ -103,37 +103,23 @@ test("evaluateExpression implements the GitHub operator subset", () => {
   assert.throws(() => evaluateExpression("env.DRY_RUN =~ 'x'", contexts), /unsupported expression/)
 })
 
-test("a tag push resolves the pushed tag and never enters the dry-run path", () => {
-  const contexts = pushContexts("v0.1.0-next.0")
-  const env = jobEnv(contexts)
-
-  assert.equal(env.RELEASE_TAG, "v0.1.0-next.0")
-  assert.equal(env.DRY_RUN, "false")
-  contexts.env = env
-  assert.equal(condition(step("Publish packages in dependency order").if, contexts), true)
-  assert.equal(condition(step("Report the skipped publication").if, contexts), false)
-})
-
-test("a dispatched dry run validates the given tag and skips publication", () => {
-  const contexts = dispatchContexts("v0.1.0-next.0-rc", true)
-  const env = jobEnv(contexts)
-
-  assert.equal(env.RELEASE_TAG, "v0.1.0-next.0-rc")
-  assert.equal(env.DRY_RUN, "true")
-  contexts.env = env
-  assert.equal(condition(step("Publish packages in dependency order").if, contexts), false)
-  assert.equal(condition(step("Report the skipped publication").if, contexts), true)
-})
-
-test("a dispatched run with dryRun off publishes, and an empty tag input falls back to the ref", () => {
-  const contexts = dispatchContexts("", false)
-  const env = jobEnv(contexts)
-
-  assert.equal(env.RELEASE_TAG, "main")
-  assert.equal(env.DRY_RUN, "false")
-  contexts.env = env
-  assert.equal(condition(step("Publish packages in dependency order").if, contexts), true)
-})
+const tag = "v0.1.0-next.0"
+for (const [scenario, contexts, expectedTag, dryRun] of [
+  ["tag push", pushContexts(tag), tag, false],
+  ["dry dispatch with tag", dispatchContexts(tag, true), tag, true],
+  ["dry dispatch without tag", dispatchContexts("", true), "main", true],
+  ["live dispatch with tag", dispatchContexts(tag, false), tag, false],
+  ["live dispatch without tag", dispatchContexts("", false), "main", false]
+]) {
+  test(`release tag and publication conditions for ${scenario}`, () => {
+    const env = jobEnv(contexts)
+    assert.equal(env.RELEASE_TAG, expectedTag)
+    assert.equal(env.DRY_RUN, String(dryRun))
+    const runner = { ...contexts, env }
+    assert.equal(condition(step("Publish packages in dependency order").if, runner), !dryRun)
+    assert.equal(condition(step("Report the skipped publication").if, runner), dryRun)
+  })
+}
 
 test("runner temporary paths stay at step scope, where GitHub permits the runner context", () => {
   assert.equal(release.jobs.publish.env.PACK_DIR, undefined)

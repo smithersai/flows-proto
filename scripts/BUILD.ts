@@ -36,7 +36,7 @@ const packDirectory = "dist/release-packs"
 export const packManifest = Smithers.NodeTest({
   runtime,
   runner: Smithers.testRunner([Smithers.file("//scripts/pack-release.test.mjs")]),
-  srcs: [sources],
+  srcs: [sources, Smithers.file("//.github/workflows/ci.yml"), Smithers.file("//.github/workflows/release.yml")],
   deps: []
 })
 

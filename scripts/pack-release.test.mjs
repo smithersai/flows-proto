@@ -13,22 +13,17 @@ import {
   workspaceDependencies,
   workspaces
 } from "./pack-release.mjs"
+import { parseWorkflow } from "./release-rehearsal.mjs"
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const workflow = (name) => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8")
 
-/**
- * Extracts the commands a workflow runs as gates: `pnpm run <script>`,
- * `pnpm test`, and the release scripts driven directly through node.
- */
-const gateCommands = (source) =>
-  new Set(
-    [
-      ...source.matchAll(/\bpnpm run [a-z][a-z:-]*/g),
-      ...source.matchAll(/\bpnpm test\b/g),
-      ...source.matchAll(/\bnode (?:--test )?scripts\/[\w.-]+\.mjs/g)
-    ].map((match) => match[0])
-  )
+// Only commands in run steps count. A comment or a step name can mention a
+// gate even after someone removes the command that actually runs it.
+const commands = (steps) => steps
+  .flatMap((step) => step.run?.split("\n") ?? [])
+  .map((line) => line.trim())
+  .filter((line) => line && !line.startsWith("#"))
 
 test("publicationManifest replaces source exports without mutating the input", () => {
   const manifest = {
@@ -108,18 +103,31 @@ test("workspaces covers every non-private engine package under packages/", () =>
 })
 
 test("pack-release lists workspace directories and package names in publication order", () => {
-  const list = execFileSync(process.execPath, ["scripts/pack-release.mjs", "--list"], {
+  const lines = (flag) => execFileSync(process.execPath, ["scripts/pack-release.mjs", flag], {
     cwd: repoRoot,
     encoding: "utf8"
-  })
-  const names = execFileSync(process.execPath, ["scripts/pack-release.mjs", "--names"], {
-    cwd: repoRoot,
-    encoding: "utf8"
-  })
+  }).trim().split("\n")
   const manifests = readWorkspaceManifests()
 
-  assert.deepEqual(list.trim().split("\n"), workspaces)
-  assert.deepEqual(names.trim().split("\n"), workspaces.map((directory) => manifests.get(directory).name))
+  assert.deepEqual(lines("--list"), workspaces)
+  assert.deepEqual(lines("--names"), workspaces.map((directory) => manifests.get(directory).name))
+})
+
+test("release order follows runtime and peer dependencies by package name, ignoring development and external edges", () => {
+  const dependencies = workspaceDependencies(new Map([
+    ["client", {
+      name: "@smthrs/client",
+      dependencies: { "@smthrs/lib": "0.1.0", "@smthrs/external": "0.1.0" },
+      peerDependencies: { "@smthrs/host": "^0.1.0", "@smthrs/lib": "^0.1.0" },
+      devDependencies: { "@smthrs/test": "0.1.0" }
+    }],
+    ["library", { name: "@smthrs/lib" }],
+    ["platform", { name: "@smthrs/host" }],
+    ["test", { name: "@smthrs/test" }]
+  ]))
+
+  assert.deepEqual(dependencies.get("client"), new Set(["library", "platform"]))
+  assert.deepEqual(dependencyOrder(dependencies), ["library", "platform", "client", "test"])
 })
 
 test("pack-release order is a topological order of the workspace dependency graph", () => {
@@ -149,11 +157,34 @@ test("release.yml publishes exactly the packed workspaces, in the packed order",
   assert.deepEqual([...release.matchAll(/@smthrs\/[\w-]+/g)].map((match) => match[0]), [])
 })
 
-test("every gate in ci.yml also runs in release.yml", () => {
-  const missing = [...gateCommands(workflow("ci.yml"))]
-    .filter((gate) => !gateCommands(workflow("release.yml")).has(gate))
+test("release runs the package and script gates before publication", () => {
+  const ci = Object.values(parseWorkflow(workflow("ci.yml")).jobs).flatMap((job) => commands(job.steps))
+  // CI now groups these gates under Smithers targets. Comparing only direct
+  // pnpm/node commands used to pass with an empty list of CI gates.
+  assert.ok(ci.some((line) => line.startsWith("pnpm exec smthrs ci '//packages/...'")))
+  assert.ok(ci.includes("pnpm exec smthrs test '//scripts/...'"))
 
-  assert.deepEqual(missing, [])
+  const { steps } = parseWorkflow(workflow("release.yml")).jobs.publish
+  const publish = steps.findIndex((step) => step.name === "Publish packages in dependency order")
+  assert.ok(publish >= 0)
+  const beforePublish = new Set(commands(steps.slice(0, publish)))
+  const expected = [
+    "pnpm run check",
+    "pnpm test",
+    "pnpm run lint",
+    "pnpm run circular",
+    "pnpm run browser",
+    "pnpm --recursive --if-present run build",
+    'node scripts/pack-release.mjs "$PACK_DIR"',
+    'node scripts/smoke-release.mjs "$PACK_DIR"',
+    "node --test scripts/pack-release.test.mjs",
+    "node --test scripts/release-rehearsal.test.mjs",
+    "node --test scripts/set-release-version.test.mjs",
+    "node --test scripts/flows-backup.test.mjs",
+    "node --test scripts/check-test-pins.test.mjs",
+    ...ci.filter((line) => /^(?:pnpm (?:run |test\b)|node (?:--test )?scripts\/)/.test(line))
+  ]
+  assert.deepEqual(expected.filter((command) => !beforePublish.has(command)), [])
 })
 
 test("dependencyOrder is a topological order with an alphabetical tiebreak", () => {
