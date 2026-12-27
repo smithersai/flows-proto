@@ -8,6 +8,12 @@
   `DurableWriter` (the renamed `Database` service) instead of the bundled
   `Database` service.
 
+### Fixed
+
+- Keep transactions moving when concurrent emits wait on the database.
+- Discard notifications from rolled-back savepoints and count each committed
+  batch once per run for automatic compaction.
+
 ### Changed
 
 - `RunStore.get` and the `claimAndOwn` snapshot-loss check run as plain reads

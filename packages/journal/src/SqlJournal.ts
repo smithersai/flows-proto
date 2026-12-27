@@ -231,10 +231,52 @@ const error = (code: JournalError["code"], message: string, cause?: unknown): Jo
  *
  * This is fiber-scoped context, not module state: two fibers in two
  * transactions never see each other's list.
+ *
+ * `admission` serializes the emits made inside the transaction. They must not
+ * wait on the journal-wide permit: its holder may itself be waiting for the
+ * write connection this transaction owns.
  */
-class Settlements extends Context.Service<Settlements, Array<Effect.Effect<void>>>()(
-  "@smthrs/journal/SqlJournal/Settlements"
-) {}
+class Settlements extends Context.Service<Settlements, {
+  readonly admission: Semaphore.Semaphore
+  readonly parked: Array<Settlement>
+}>()("@smthrs/journal/SqlJournal/Settlements") {}
+
+/** The post-commit work of one durable emit. */
+interface Settlement {
+  readonly runId: RunId
+  readonly committed: number
+  readonly settle: Effect.Effect<void>
+  readonly noteCommitted: (runId: RunId, committed: number) => Effect.Effect<void>
+}
+
+/**
+ * Indexes and publishes every entry, then reports one total per journal and
+ * run to the compaction policy. The policy seeds its count from SQL, which
+ * already includes the whole transaction, so per-entry reports would count
+ * the later entries twice.
+ */
+const settleAll = (settlements: ReadonlyArray<Settlement>): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const totals = new Map<Settlement["noteCommitted"], Map<RunId, number>>()
+    for (const { committed, noteCommitted, runId } of settlements) {
+      const perRun = totals.get(noteCommitted) ?? new Map<RunId, number>()
+      perRun.set(runId, (perRun.get(runId) ?? 0) + committed)
+      totals.set(noteCommitted, perRun)
+    }
+    return Effect.forEach(settlements, ({ settle }) => settle, { discard: true }).pipe(
+      // Indexing and subscriber publication are the mandatory post-COMMIT
+      // settlement. Automatic compaction may invoke an arbitrary capture
+      // effect and remains interruptible once those invariants are restored.
+      Effect.andThen(Effect.interruptible(
+        Effect.forEach(
+          totals,
+          ([noteCommitted, perRun]) =>
+            Effect.forEach(perRun, ([runId, committed]) => noteCommitted(runId, committed), { discard: true }),
+          { discard: true }
+        )
+      ))
+    )
+  })
 
 const sourceKey = (runId: RunId, sourceId: SourceId): string => `${runId.length}:${runId}${sourceId.length}:${sourceId}`
 
@@ -414,10 +456,21 @@ export const layer = (
         sourceEvents: initialized.sourceEvents,
         flushWaiters: new Set()
       }
-      // A lazy floor read yields to the SQL driver. Keep that read and the
-      // following in-memory allocation in one critical section, or two first
-      // emits can both observe the same durable floor before either raises it.
+      // Serializes emits made outside `transact` through their settlement.
+      // Emits inside a transaction do not take this permit, so both emit paths
+      // finish their SQL reads first, then read and raise the in-memory floors
+      // in one synchronous step.
       const allocation = yield* Semaphore.make(1)
+
+      /**
+       * Admits one emit at a time: per transaction inside `transact`, per
+       * journal outside it.
+       */
+      const admit = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+        Effect.flatMap(
+          Effect.serviceOption(Settlements),
+          (enclosing) => (Option.isSome(enclosing) ? enclosing.value.admission : allocation).withPermit(effect)
+        )
 
       /**
        * Raises the in-process seq allocation floor for a run.
@@ -535,18 +588,18 @@ export const layer = (
           sourceId: input.sourceId,
           eventType: input.eventType
         }).pipe(Effect.andThen(
-          allocation.withPermit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
+          admit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
             Effect.flatMap(
               Effect.suspend(() => Effect.fromResult(prepare(input, emittedAtMs))),
               (prepared) =>
                 Effect.flatMap(
                   ensureFloors(prepared.validated.runId, prepared.validated.sourceId),
-                  (floors) =>
+                  () =>
                     Effect.fromResult(
                       Result.gen(function*() {
                         const { metaJson, payloadJson, validated } = prepared
                         const key = sourceKey(validated.runId, validated.sourceId)
-                        const nextSourceSeq = floors.sourceSeq
+                        const nextSourceSeq = state.sourceSequences.get(key)!
                         const sourceSeq: SourceSeq = validated.sourceSeq ?? (nextSourceSeq as SourceSeq)
                         if (
                           !Number.isSafeInteger(sourceSeq) ||
@@ -577,7 +630,7 @@ export const layer = (
                             status: existing.status
                           } satisfies EmitReceipt
                         }
-                        const nextSeq = floors.seq
+                        const nextSeq = state.sequences.get(validated.runId)!
                         if (
                           !Number.isSafeInteger(nextSeq) ||
                           nextSeq < 0 ||
@@ -1109,13 +1162,13 @@ export const layer = (
       const ensureFloors = (
         runId: RunId,
         sourceId: SourceId
-      ): Effect.Effect<{ readonly seq: number; readonly sourceSeq: number }, JournalError> =>
+      ): Effect.Effect<void, JournalError> =>
         Effect.suspend(() => {
           const key = sourceKey(runId, sourceId)
           const seq = state.sequences.get(runId)
           const sourceSeq = state.sourceSequences.get(key)
           if (seq !== undefined && sourceSeq !== undefined) {
-            return Effect.succeed({ seq, sourceSeq })
+            return Effect.void
           }
           return Effect.all({
             seq: seq === undefined ? nextDurable("seq", runId, undefined) : Effect.succeed(seq),
@@ -1137,7 +1190,7 @@ export const layer = (
               const currentSourceSeq = Math.max(floors.sourceSeq, state.sourceSequences.get(key) ?? 0)
               state.sequences.set(runId, currentSeq)
               state.sourceSequences.set(key, currentSourceSeq)
-              return Effect.succeed({ seq: currentSeq, sourceSeq: currentSourceSeq })
+              return Effect.void
             })
           )
         })
@@ -1149,18 +1202,18 @@ export const layer = (
        */
       const settleCommit = (queued: QueuedEntry, commit: Commit): Effect.Effect<void> =>
         Effect.flatMap(Effect.serviceOption(Settlements), (enclosing) => {
-          const settlement = Effect.sync(() => rememberCommitted(queued, commit.entry.seq)).pipe(
-            Effect.andThen(publish([commit])),
-            // Indexing and subscriber publication are the mandatory
-            // post-COMMIT settlement. Automatic compaction may invoke an
-            // arbitrary capture effect and remains interruptible once those
-            // invariants are restored.
-            Effect.andThen(Effect.interruptible(noteCommitted(queued.runId, commit.inserted ? 1 : 0)))
-          )
+          const settlement: Settlement = {
+            runId: queued.runId,
+            committed: commit.inserted ? 1 : 0,
+            settle: Effect.sync(() => rememberCommitted(queued, commit.entry.seq)).pipe(
+              Effect.andThen(publish([commit]))
+            ),
+            noteCommitted
+          }
           return Option.isNone(enclosing)
-            ? settlement
+            ? settleAll([settlement])
             : Effect.sync(() => {
-              enclosing.value.push(settlement)
+              enclosing.value.parked.push(settlement)
             })
         })
 
@@ -1184,22 +1237,34 @@ export const layer = (
                 (cause) => Effect.fail(error("sink_failed", "journal transaction failed", cause))
               )
             )
-          // A nested transact is a savepoint of the enclosing one; the
-          // outermost owner of the list publishes for all of them.
+          // A nested rollback may be caught by the outer transaction. Only
+          // transfer the nested notifications after its savepoint succeeds.
           if (Option.isSome(enclosing)) {
-            return write(effect)
-          }
-          const settlements: Array<Effect.Effect<void>> = []
-          return Effect.uninterruptibleMask((restore) =>
-            restore(write(
-              Effect.suspend(() => {
-                settlements.length = 0
-                return Effect.provideService(effect, Settlements, settlements)
-              })
-            )).pipe(
-              Effect.tap(() => Effect.forEach(settlements, (settlement) => settlement, { discard: true }))
+            const parked: Array<Settlement> = []
+            const nested = { admission: enclosing.value.admission, parked }
+            return Effect.uninterruptibleMask((restore) =>
+              restore(write(Effect.provideService(effect, Settlements, nested))).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    for (const settlement of parked) enclosing.value.parked.push(settlement)
+                  })
+                )
+              )
             )
-          )
+          }
+          return Effect.flatMap(Semaphore.make(1), (admission) => {
+            const parked: Array<Settlement> = []
+            return Effect.uninterruptibleMask((restore) =>
+              restore(write(
+                Effect.suspend(() => {
+                  parked.length = 0
+                  return Effect.provideService(effect, Settlements, { admission, parked })
+                })
+              )).pipe(
+                Effect.tap(() => settleAll(parked))
+              )
+            )
+          })
         })
 
       const writeDurable = (
@@ -1210,16 +1275,19 @@ export const layer = (
           runId: input.runId,
           sourceId: input.sourceId,
           eventType: input.eventType
-        }).pipe(Effect.andThen(allocation.withPermit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
+        }).pipe(Effect.andThen(admit(Effect.flatMap(Clock.currentTimeMillis, (emittedAtMs) =>
           Effect.flatMap(Effect.fromResult(prepare(input, emittedAtMs)), ({ metaJson, payloadJson, validated }) =>
             Effect.uninterruptibleMask((restore) =>
               restore(writer.write(Effect.gen(function*() {
                 const key = sourceKey(validated.runId, validated.sourceId)
+                // Finish both durable reads before touching the in-memory
+                // floors: nothing may yield between reading and raising them.
+                const durableSourceSeq = validated.sourceSeq === undefined
+                  ? yield* nextDurable("source_seq", validated.runId, validated.sourceId)
+                  : 0
+                const durableSeq = yield* nextDurable("seq", validated.runId, undefined)
                 const sourceSeq: SourceSeq = validated.sourceSeq ??
-                  (Math.max(
-                    yield* nextDurable("source_seq", validated.runId, validated.sourceId),
-                    state.sourceSequences.get(key) ?? 0
-                  ) as SourceSeq)
+                  (Math.max(durableSourceSeq, state.sourceSequences.get(key) ?? 0) as SourceSeq)
                 if (
                   !Number.isSafeInteger(sourceSeq) ||
                   sourceSeq < 0 ||
@@ -1229,10 +1297,7 @@ export const layer = (
                     error("invalid_event", "journal sequence is outside the allocatable safe integer range")
                   )
                 }
-                const seq = Math.max(
-                  yield* nextDurable("seq", validated.runId, undefined),
-                  state.sequences.get(validated.runId) ?? 0
-                ) as Seq
+                const seq = Math.max(durableSeq, state.sequences.get(validated.runId) ?? 0) as Seq
                 if (!Number.isSafeInteger(seq) || seq === Number.MAX_SAFE_INTEGER) {
                   return yield* Effect.fail(
                     error("invalid_event", "journal sequence is outside the allocatable safe integer range")

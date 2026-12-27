@@ -162,6 +162,90 @@ describe("Journal.transact", () => {
       expect(yield* PubSub.remaining(subscription)).toBe(1)
     })))
 
+  for (const channel of ["emitDurableUnfenced", "emitLossy"] as const) {
+    it.live(`allows a transaction to finish while a first-touch ${channel} waits on the connection`, () =>
+      withStack(Effect.gen(function*() {
+        const journal = yield* Journal
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const run = runId("transaction-contention")
+        const source = sourceId("producer")
+        const opened = yield* Deferred.make<void>()
+        const started = yield* Deferred.make<void>()
+        // Start outside the transaction so the contender needs its own connection.
+        const contender = yield* Effect.gen(function*() {
+          yield* Deferred.await(opened)
+          yield* Deferred.succeed(started, undefined)
+          return yield* journal[channel](allocatedInput(run, source, "outside", {}))
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        const inside = yield* journal.transact(Effect.gen(function*() {
+          yield* Deferred.succeed(opened, undefined)
+          yield* Deferred.await(started)
+          yield* Effect.yieldNow
+          return yield* journal.emitDurableUnfenced(allocatedInput(run, source, "inside", {}))
+        }))
+        const outside = yield* Fiber.join(contender)
+        yield* journal.flush
+        expect(inside).toMatchObject({ _tag: "Accepted", seq: 0, sourceSeq: 0 })
+        expect(outside).toMatchObject({ _tag: "Accepted", seq: 1, sourceSeq: 1 })
+        expect((yield* rowsOf(sql, run)).map((row) => row.event_type)).toEqual(["inside", "outside"])
+      })).pipe(Effect.timeout("3 seconds")))
+  }
+
+  effect(
+    "discards notifications for a nested rollback caught by the outer transaction",
+    () =>
+      withStack(Effect.gen(function*() {
+        const journal = yield* Journal
+        const sql = yield* Effect.service(SqlClient.SqlClient)
+        const run = runId("savepoint-rollback")
+        const source = sourceId("driver")
+        const subscription = yield* journal.changes
+        yield* journal.transact(Effect.gen(function*() {
+          yield* journal.emitDurableUnfenced(allocatedInput(run, source, "first", {}))
+          yield* journal.transact(Effect.gen(function*() {
+            yield* journal.emitDurableUnfenced(allocatedInput(run, source, "rolled-back", {}))
+            return yield* Effect.fail(new Rejected("nested failure"))
+          })).pipe(Effect.flip)
+          yield* journal.emitDurableUnfenced(allocatedInput(run, source, "last", {}))
+        }))
+        expect((yield* rowsOf(sql, run)).map((row) => row.event_type)).toEqual(["first", "last"])
+        expect(yield* PubSub.remaining(subscription)).toBe(2)
+      }))
+  )
+
+  effect("counts one committed batch per run toward automatic compaction", () => {
+    const captures: Array<string> = []
+    const compacting = SqlJournal.layer({
+      capacity: 8,
+      overflow: "reject",
+      compaction: {
+        entryThreshold: 5,
+        capture: (run) =>
+          Effect.sync(() => {
+            captures.push(run)
+            return {}
+          })
+      }
+    }).pipe(Layer.provide(migratedDatabase))
+    return Effect.gen(function*() {
+      const journal = yield* Journal
+      const run = runId("first-batch")
+      const emit = (id: RunId) => journal.emitDurableUnfenced(allocatedInput(id, sourceId("driver"), "entry", {}))
+      yield* journal.transact(Effect.gen(function*() {
+        yield* emit(run)
+        yield* emit(runId("other-run"))
+        yield* emit(run)
+        yield* emit(run)
+      }))
+      expect(captures).toEqual([])
+      expect((yield* journal.entries({ runId: run, limit: 10 })).entries).toHaveLength(3)
+      yield* emit(run)
+      expect(captures).toEqual([])
+      yield* emit(run)
+      expect(captures).toEqual([run])
+    }).pipe(Effect.provide(compacting), Effect.scoped)
+  })
+
   effect("reports a storage failure as a journal error", () =>
     withStack(Effect.gen(function*() {
       const journal = yield* Journal

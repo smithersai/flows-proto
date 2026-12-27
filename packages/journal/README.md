@@ -117,6 +117,14 @@ admissions such as an external deferred completion.
 retries. Rejected and dropped admissions may consume either sequence, so gaps
 are valid.
 
+Lossy events receive their sequence before commit. A reader that advances its
+cursor past a later durable entry can miss an earlier lossy entry still in the
+queue. Use the durable channel for events that followers must receive.
+
+Compaction removes the rows used to recognize retries. Retrying an event below
+the compaction floor can append it again. Coordinate compaction with producers
+that may retry older events.
+
 `@smthrs/run-store`'s `RunStore` and `AttemptStore` (with `DurableEngineState`
 in `@smthrs/engine-store`) hold the executable authoritative state today; it is
 not derived from journal entries. `transact` is what keeps the two halves
