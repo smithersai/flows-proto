@@ -40,21 +40,31 @@ _synchronous_ slice of the same mount `fs` exposes as promises, because WASI
 preview1 is a sync syscall ABI. All of them must view the same filesystem or
 the spawner, the `FileSystem` service, and jj will disagree about what exists.
 A page with no wasm to hand over composes `BrowserJj.layerUnsupported`
-explicitly — the bundle never installs it silently. The signature says so:
+explicitly — the bundle never installs it silently.
+
+The spawner expects a `run` method. If your interpreter exposes `exec`,
+wrap it as shown below. Here `fs` is the promises API for the same mount
+the interpreter uses.
 
 ```ts
-import { BrowserServices } from "@smthrs/platform-browser"
+import { type BrowserChildProcessSpawner, BrowserServices } from "@smthrs/platform-browser"
 import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
+
+const bash: BrowserChildProcessSpawner.JustBashLike = {
+  run: (command, options) => interpreter.exec(command, options)
+}
 
 const program = Effect.scoped(ChildProcess.make`ls -la`).pipe(
   Effect.provide(BrowserServices.layer({ bash, fs }))
 )
 ```
 
-Because the slices are structural, Node's own `node:fs/promises` satisfies
-`ZenFsPromisesLike` — which is what the test suite runs the filesystem contract
-against.
+Node's `node:fs/promises` also satisfies `ZenFsPromisesLike`. The test
+suite uses it to exercise the filesystem adapter.
+
+Use an absolute virtual path for `cwd` in a tab. A relative path that cannot
+be resolved without a process working directory fails with `BadArgument`.
 
 ## What just-bash cannot do
 
@@ -87,8 +97,14 @@ serve. The slice has no writable file handle, no symlinks, and no watcher, so
 family all fail with a `NotFound` `PlatformError` rather than pretend. Each gap
 that turns out to matter becomes a ticket, not a silently-wrong implementation.
 
-Everything else behaves as `NodeFileSystem` does, including `flag` on
-`writeFile`/`writeFileString` — an `"a"` appends rather than truncating, and a
+The adapter forwards directory modes and recursive listings to the backend.
+Custom backends must honor `readdir(path, { recursive: true })` for nested
+listings. The adapter uses `realpath` and `access` when supplied. With only
+`stat`, `realPath` checks existence and returns the original path, while
+`access` rejects explicit read or write checks. A missing path makes
+`exists` return false. Other filesystem failures propagate to the caller.
+
+`writeFile` and `writeFileString` forward `flag`. An `"a"` appends, and a
 `"wx"` over an existing path fails as `AlreadyExists`.
 
 Everything here bundles for the browser; `pnpm run browser` at the repository

@@ -82,10 +82,14 @@ export const make = (bash: JustBashLike) =>
 
     const resolveWorkingDirectory = Effect.fnUntraced(
       function*(options: ChildProcess.CommandOptions) {
-        if (options.cwd === undefined) return undefined
-        // Validate that the specified directory is accessible
-        yield* fs.access(options.cwd)
-        return path.resolve(options.cwd)
+        const cwd = options.cwd
+        if (cwd === undefined) return undefined
+        yield* fs.access(cwd)
+        // A browser has no process.cwd() to resolve a relative path against.
+        return yield* Effect.try({
+          try: () => path.resolve(cwd),
+          catch: () => rejected("spawn", "Cannot resolve cwd. Pass an absolute virtual path.")
+        })
       }
     )
 

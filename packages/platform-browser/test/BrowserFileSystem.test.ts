@@ -61,6 +61,49 @@ describe("BrowserFileSystem error mapping", () => {
       }
     }))
 
+  it.effect("rejects invalid read counts before emitting data and closes the handle", () =>
+    Effect.gen(function*() {
+      for (const bytesRead of [-1, 0.5, 3, Number.NaN, Number.POSITIVE_INFINITY]) {
+        let closes = 0
+        const fileSystem = BrowserFileSystem.make({
+          ...throwingFs(new Error("unexpected operation")),
+          open: async () => ({
+            read: async () => ({ bytesRead }),
+            close: async () => {
+              closes++
+            }
+          })
+        })
+        const first = fileSystem.stream("/bounded", { bytesToRead: 2, chunkSize: 8 }).pipe(Stream.runHead)
+        const error = yield* Effect.flip(first)
+        expect(error.reason).toMatchObject({ method: "stream.read", pathOrDescriptor: "/bounded" })
+        expect(closes).toBe(1)
+      }
+    }))
+
+  it.effect("closes once without another read when the consumer takes one chunk", () =>
+    Effect.gen(function*() {
+      let reads = 0
+      let closes = 0
+      const fileSystem = BrowserFileSystem.make({
+        ...throwingFs(new Error("unexpected operation")),
+        open: async () => ({
+          read: async (buffer) => {
+            reads++
+            buffer[0] = 42
+            return { bytesRead: 1 }
+          },
+          close: async () => {
+            closes++
+          }
+        })
+      })
+      const chunks = yield* fileSystem.stream("/partial", { chunkSize: 3 }).pipe(Stream.take(1), Stream.runCollect)
+      expect(Array.from(chunks)).toEqual([Uint8Array.of(42)])
+      expect(reads).toBe(1)
+      expect(closes).toBe(1)
+    }))
+
   it.effect("stringifies a non-Error rejection value into the description", () =>
     Effect.gen(function*() {
       const fileSystem = BrowserFileSystem.make(throwingFs("plain string failure"))
@@ -138,11 +181,60 @@ describe("BrowserFileSystem error mapping", () => {
       expect(written).toEqual([])
     }))
 
-  it.effect("reports `exists` as false on failure rather than failing", () =>
+  it.effect("reports a missing file as absent", () =>
     Effect.gen(function*() {
       const fileSystem = BrowserFileSystem.make(throwingFs(codeError("ENOENT")))
 
       expect(yield* (fileSystem.exists("/missing"))).toBe(false)
+    }))
+
+  it.effect("propagates backend failures from exists", () =>
+    Effect.gen(function*() {
+      for (const code of ["EIO", "EACCES"]) {
+        const cause = codeError(code)
+        const fs = BrowserFileSystem.make(throwingFs(cause))
+        const failure = yield* Effect.flip(fs.exists("/file"))
+        expect(failure.reason).toMatchObject({ _tag: "Unknown", method: "exists", pathOrDescriptor: "/file", cause })
+      }
+    }))
+
+  it.effect("preserves directory and access options", () =>
+    Effect.gen(function*() {
+      const calls: Array<unknown> = []
+      const backend = {
+        ...throwingFs(codeError("EIO")),
+        mkdir: async (path: string, options?: unknown) => {
+          calls.push([path, options])
+        },
+        access: async (path: string, mode?: number) => {
+          calls.push([path, mode])
+        }
+      }
+      const fs = BrowserFileSystem.make(backend)
+      yield* fs.makeDirectory("/a/b", { mode: 0o750, recursive: true })
+      yield* fs.makeDirectory("/empty")
+      yield* fs.access("/a", { readable: true, writable: true })
+      yield* fs.access("/b", { readable: true })
+      yield* fs.access("/c", { writable: true })
+      yield* fs.access("/d")
+      expect(calls).toEqual([
+        ["/a/b", { recursive: true, mode: 0o750 }],
+        ["/empty", { recursive: false }],
+        ["/a", 6],
+        ["/b", 4],
+        ["/c", 2],
+        ["/d", 0]
+      ])
+    }))
+
+  it.effect("supports stat-only backends without claiming read or write access", () =>
+    Effect.gen(function*() {
+      const backend = { ...throwingFs(codeError("EIO")), stat: async () => NodeFsPromises.stat(tmpdir()) }
+      const fs = BrowserFileSystem.make(backend)
+      yield* fs.access("/file")
+      expect(yield* fs.realPath("/file")).toBe("/file")
+      const error = yield* Effect.flip(fs.access("/file", { writable: true }))
+      expect(error.reason).toMatchObject({ _tag: "BadArgument", method: "access" })
     }))
 
   it.effect("dies rather than fails when closing a streamed handle throws", () =>
@@ -315,6 +407,23 @@ describe("BrowserFileSystem operations over node:fs/promises", () => {
       expect(directory.type).toBe("Directory")
     }))
 
+  it("lists nested entries only for recursive listings", async () => {
+    const directory = await mkdtemp(path("listing-"))
+    await NodeFsPromises.mkdir(join(directory, "nested"))
+    await NodeFsPromises.writeFile(join(directory, "nested", "item"), "ok")
+    expect(await Effect.runPromise(fileSystem.readDirectory(directory))).toEqual(["nested"])
+    expect(await Effect.runPromise(fileSystem.readDirectory(directory, { recursive: true }))).toEqual([
+      "nested",
+      join("nested", "item")
+    ])
+  })
+
+  it("uses the backend to canonicalize dot segments", async () => {
+    expect(await Effect.runPromise(fileSystem.realPath(root + "/."))).toEqual(
+      await NodeFsPromises.realpath(root)
+    )
+  })
+
   it.effect("creates directories recursively and lists their entries", () =>
     Effect.gen(function*() {
       const entries = yield* (
@@ -339,7 +448,9 @@ describe("BrowserFileSystem operations over node:fs/promises", () => {
 
   it.effect("resolves realPath and access only for paths that exist", () =>
     Effect.gen(function*() {
-      expect(yield* (fileSystem.realPath(path("a.txt")))).toBe(path("a.txt"))
+      expect(yield* (fileSystem.realPath(path("a.txt")))).toBe(
+        yield* Effect.promise(() => NodeFsPromises.realpath(path("a.txt")))
+      )
       expect(yield* (fileSystem.access(path("a.txt")))).toBeUndefined()
       expect(yield* (Effect.flip(fileSystem.realPath(path("gone"))))).toMatchObject({
         reason: { _tag: "NotFound", method: "realPath" }

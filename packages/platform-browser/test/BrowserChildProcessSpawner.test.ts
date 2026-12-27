@@ -17,6 +17,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import * as NodeFsPromises from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { relative } from "node:path"
+import { vi } from "vitest"
 import * as BrowserChildProcessSpawner from "../src/BrowserChildProcessSpawner/index.ts"
 import * as BrowserFileSystem from "../src/BrowserFileSystem/index.ts"
 
@@ -247,6 +248,33 @@ describe("BrowserChildProcessSpawner", () => {
       // A real browser tab has no process, so callers should pass an absolute
       // virtual cwd when they need the same resolution on a mounted filesystem.
       expect(calls[0]?.cwd).toBe(root)
+    }))
+
+  it.effect("rejects an unresolvable relative cwd in a tab before calling the interpreter", () =>
+    Effect.gen(function*() {
+      const { bash, calls } = stub(ok())
+      const posix = yield* Effect.provide(Path.Path, Path.layer)
+      const tabPath = Layer.succeed(Path.Path)({
+        ...posix,
+        resolve: (...segments) => {
+          // Keep the simulated browser global scoped to the synchronous resolver.
+          vi.stubGlobal("process", undefined)
+          try {
+            return posix.resolve(...segments)
+          } finally {
+            vi.unstubAllGlobals()
+          }
+        }
+      })
+      const layer = BrowserChildProcessSpawner.layer(bash).pipe(
+        Layer.provide(Layer.mergeAll(BrowserFileSystem.layer(NodeFsPromises), tabPath))
+      )
+      const error = yield* Effect.flatMap(
+        ChildProcessSpawner,
+        (spawner) => spawner.exitCode(ChildProcess.make("thing", [], { cwd: "." }))
+      ).pipe(Effect.provide(layer), Effect.flip)
+      expect(error.reason).toMatchObject({ _tag: "BadArgument", module: "ChildProcess", method: "spawn" })
+      expect(calls).toEqual([])
     }))
 
   it.effect("omits cwd and env entirely when the command declares neither", () =>

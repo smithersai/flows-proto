@@ -10,6 +10,13 @@
   filesystem and path layers, the way `NodeChildProcessSpawner` is, so the
   interpreter and the `FileSystem` service agree about what exists.
 
+### Fixed
+
+- `exists` reports filesystem failures except for missing paths. Directory
+  options, access modes and canonical paths now use backend support.
+- Streams reject invalid read counts. Unresolvable working directories now
+  fail with `BadArgument` before the interpreter runs.
+
 ### Changed
 
 - `BrowserHost.layer` now wires the real wasm-backed `Jj`: the options gained a
