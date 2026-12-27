@@ -51,24 +51,39 @@ const isBuildModule = (url) => {
     (pathname.includes("/.smithers/") && pathname.endsWith(".ts"))
 }
 
+const resolveContext = (specifier, context) =>
+  specifier === "effect" ||
+    specifier.startsWith("effect/") ||
+    specifier === "@smthrs/targets" ||
+    specifier.startsWith("@smthrs/targets/")
+    ? { ...context, parentURL: import.meta.url }
+    : context
+
+const withFormat = (resolved) => isBuildModule(resolved.url) ? { ...resolved, format: "module" } : resolved
+
+const resolveSync = (specifier, context, nextResolve) =>
+  withFormat(nextResolve(specifier, resolveContext(specifier, context)))
+
+/** Async loader entry point for Node's module.register. */
+export const resolve = async (specifier, context, nextResolve) =>
+  withFormat(await nextResolve(specifier, resolveContext(specifier, context)))
+
 /**
  * Installs the resolvers once per process.
  * @slop
  */
 export const installEffectResolution = () => {
   if (globalThis[installation] === true) return
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const cliOwned = specifier === "effect" ||
-        specifier.startsWith("effect/") ||
-        specifier === "@smthrs/targets" ||
-        specifier.startsWith("@smthrs/targets/")
-      const resolved = cliOwned
-        ? nextResolve(specifier, { ...context, parentURL: import.meta.url })
-        : nextResolve(specifier, context)
-      return isBuildModule(resolved.url) ? { ...resolved, format: "module" } : resolved
-    }
-  })
+  registerHooks({ resolve: resolveSync })
+  // Match the synchronous loader cutovers in tsx 4.23.12. On older
+  // runtimes tsx classifies declarations on a separate loader thread.
+  // Registering there on newer runtimes can double-resolve builtins.
+  const [major, minor, patch] = process.versions.node.split(".").map(Number)
+  const syncLoader = (major === 22 && (minor > 22 || (minor === 22 && patch >= 3))) ||
+    (major === 24 && (minor > 11 || (minor === 11 && patch >= 1))) ||
+    (major === 25 && minor >= 1) ||
+    major >= 26
+  if (!syncLoader) Module.register(import.meta.url)
   // The CommonJS resolver on Node 22 rejects a `file:` URL request outright,
   // while newer versions convert it. Converting here makes the accepted
   // specifier set version-independent for the CommonJS-bridged BUILD.ts

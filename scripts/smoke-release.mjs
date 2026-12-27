@@ -106,10 +106,16 @@ try {
   // exact-version edge independently even when every tarball is also passed
   // to `pnpm add`. Override those internal edges to the tarballs under test so
   // the smoke project cannot fall back to an older registry copy.
+  // Reproduce the quick start's overrides for the adapters' floating
+  // shared dependency. A newer stable release imports APIs absent in the RC.
+  const effectVersion = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8")).devDependencies.effect
   await writeFile(
     join(smokeRoot, "pnpm-workspace.yaml"),
     [
       "overrides:",
+      ...["node", "bun"].map((platform) =>
+        `  "@effect/platform-${platform}@${effectVersion}>@effect/platform-node-shared": "${effectVersion}"`
+      ),
       ...packManifest.map((entry) =>
         `  ${JSON.stringify(entry.name)}: ${JSON.stringify(`file:${join(absolutePackDirectory, entry.filename)}`)}`
       ),

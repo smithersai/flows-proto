@@ -26,6 +26,9 @@ importers:
       '@smthrs/targets':
         specifier: 0.1.0
         version: link:packages/targets
+      '@types/node':
+        specifier: 25.9.5
+        version: 25.9.5
       effect:
         specifier: 4.0.0-rc.108
         version: 4.0.0-rc.108
@@ -44,6 +47,9 @@ importers:
       react-dom:
         specifier: ^19.2.8
         version: 19.2.8(react@19.2.8)
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
       vite:
         specifier: ^8.2.1
         version: 8.2.1(@types/node@25.9.5)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.12)(yaml@2.9.0)

@@ -31,6 +31,15 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Install ripgrep for native search conformance
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
+        with:
+          tool_versions: ripgrep 15.1.0
+          cache: "false"
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - uses: docker/setup-buildx-action@v3
       - name: Workspace targets
         run: pnpm exec smthrs ci '//packages/...' --jobs 2
         env:
@@ -87,8 +96,10 @@ jobs:
       - name: Collect apps-e2e-artifacts
         run: |
           mkdir -p "$RUNNER_TEMP/apps-e2e-artifacts"
-          cp -R /tmp/smithers-*.png "$RUNNER_TEMP/apps-e2e-artifacts" 2>/dev/null || true
-          cp -R apps/reports "$RUNNER_TEMP/apps-e2e-artifacts/reports" 2>/dev/null || true
+          for file in '/tmp/smithers-'*'.png'; do
+            if [ -e "$file" ]; then cp -R -- "$file" "$RUNNER_TEMP/apps-e2e-artifacts"; fi
+          done
+          cp -R -- 'apps/reports' "$RUNNER_TEMP/apps-e2e-artifacts/reports"
       - name: Upload apps-e2e-artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -211,6 +222,11 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Install ripgrep for native search conformance
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
+        with:
+          tool_versions: ripgrep 15.1.0
+          cache: "false"
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:
@@ -224,6 +240,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v6
+        with:
+          standalone: "true"
       - uses: actions/setup-node@v4
         with:
           node-version: 22.19.0
@@ -238,6 +256,24 @@ jobs:
           tool: jj-cli@0.39.0
       - name: Initialize colocated jj repository
         run: jj git init --colocate
+      - name: Install ripgrep for native search conformance
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
+        with:
+          tool_versions: ripgrep 15.1.0
+          cache: "false"
+      - name: Make the standalone pnpm binary available to Node child processes
+        run: |
+          # pnpm v11 adds its bin directory of CMD shims to PATH. Node's
+          # shell-free spawn needs the native executable from the same setup.
+          # The binary resolves dist/pnpm.mjs relative to its own location.
+          $native = Join-Path $env:PNPM_HOME 'pnpm.exe'
+          if (-not (Test-Path -LiteralPath $native)) {
+            Copy-Item -LiteralPath (Join-Path $env:PNPM_HOME '../win-x64/pnpm.exe') -Destination $native -ErrorAction Stop
+          }
+          $env:Path = "$env:PNPM_HOME;$env:Path"
+          node -e "require('node:child_process').execFileSync('pnpm', ['--version'], {stdio: 'inherit'})"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PNPM_HOME >> $env:GITHUB_PATH
       - name: Package test targets
         run: pnpm exec smthrs test '//packages/...'
         env:

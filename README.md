@@ -10,7 +10,16 @@ Smithers Flows releases as a production pilot/beta. Its APIs are pre-1.0 contrac
 
 ## Quick start
 
-You will need Node.js 22.19 or later.
+You will need Node.js 22.19 or later. Before installing, add these entries to the
+`overrides` section of your project's `pnpm-workspace.yaml`. The Node and Bun
+adapters allow a newer shared package that imports modules missing from
+Effect 4.0.0-rc.108. Keep the three packages on the same release candidate.
+
+```yaml
+overrides:
+  "@effect/platform-node@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
+  "@effect/platform-bun@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
+```
 
 ```sh
 pnpm add @smthrs/flow @smthrs/engine effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108

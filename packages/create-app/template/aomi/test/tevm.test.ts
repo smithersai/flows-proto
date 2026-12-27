@@ -211,6 +211,7 @@ describe("layerTevm without a fork", () => {
 
 const RPC_URL = process.env["TEVM_FORK_RPC_URL"]
 
+// The Smithers workspace tracks this live test in docs/alpha-notes.md.
 if (RPC_URL === undefined) {
   describe.skip("layerTevm against a mainnet fork", () => {
     test("set TEVM_FORK_RPC_URL to a mainnet JSON-RPC endpoint to run this suite", () => {})

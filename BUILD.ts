@@ -99,6 +99,9 @@ export const ci = Smithers.GithubCiGen({
       toolchain: Smithers.CiToolchain.Needs({
         runtimes: [node, bun],
         jj,
+        ripgrep: "15.1.0",
+        foundry: "v1.5.1",
+        buildx: true,
         workflowLint: Smithers.CiToolchain.Actionlint({
           release: "1.7.11",
           workflows: [
@@ -195,7 +198,7 @@ export const ci = Smithers.GithubCiGen({
       runsOn: "macos-latest",
       continueOnError: true,
       timeoutMinutes: 60,
-      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj }),
+      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
       steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
     },
     {
@@ -204,7 +207,7 @@ export const ci = Smithers.GithubCiGen({
       runsOn: "windows-latest",
       continueOnError: true,
       timeoutMinutes: 60,
-      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj }),
+      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
       steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
     }
   ]

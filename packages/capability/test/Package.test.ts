@@ -18,6 +18,8 @@ const run = (cwd: string, ...args: Array<string>) => {
   expect(result.status, result.error?.message ?? result.stdout + result.stderr).toBe(0)
 }
 
+// The isolated build and the consumer typecheck each have a 25 s process
+// budget. Allow both to finish before timing out the combined test.
 it("type-checks and runs ESM and CommonJS consumers of the root and both subpaths", () => {
   // Build an isolated copy so a concurrent workspace build owns its own dist.
   const fixture = mkdtempSync(join(root, ".package-test-"))
@@ -63,4 +65,4 @@ if (api.Capability.format(value) !== "fs:read:file") throw new Error("wrong name
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
-})
+}, 60_000)

@@ -297,6 +297,9 @@ export const actions = {
   setupBun: "oven-sh/setup-bun@v2",
   setupPnpm: "pnpm/action-setup@v6",
   installTool: "taiki-e/install-action@v2",
+  mise: "jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d",
+  foundry: "foundry-rs/foundry-toolchain@v1",
+  buildx: "docker/setup-buildx-action@v3",
   rustCache: "Swatinem/rust-cache@v2",
   uploadArtifact: "actions/upload-artifact@v4"
 } as const
@@ -592,7 +595,10 @@ export const toolchainSteps = (attrs: Attrs, job: Job): ReadonlyArray<RenderedSt
     })
   }
   const managerSetup = managerSetupAction(attrs.packageManager)
-  if (needs.install && managerSetup !== undefined) steps.push({ uses: managerSetup })
+  const windowsPnpm = needs.install && managerSetup === actions.setupPnpm && job.runsOn.startsWith("windows-")
+  if (needs.install && managerSetup !== undefined) {
+    steps.push(windowsPnpm ? { uses: managerSetup, with: { standalone: "true" } } : { uses: managerSetup })
+  }
   for (const setup of needs.runtimes) steps.push(...runtimeSteps(setup))
   if (needs.install) steps.push({ run: installArgv(attrs).join(" ") })
   if (needs.rust !== undefined) {
@@ -613,6 +619,34 @@ export const toolchainSteps = (attrs: Attrs, job: Job): ReadonlyArray<RenderedSt
     if (needs.jj.colocate) {
       steps.push({ name: "Initialize colocated jj repository", run: "jj git init --colocate" })
     }
+  }
+  if (needs.ripgrep !== undefined) {
+    steps.push({
+      name: "Install ripgrep for native search conformance",
+      uses: actions.mise,
+      // Restoring a workspace-wide cache can outlast the entire job.
+      // This single pinned binary takes less than a second to install.
+      with: { tool_versions: `ripgrep ${needs.ripgrep}`, cache: "false" }
+    })
+  }
+  if (needs.foundry !== undefined) steps.push({ uses: actions.foundry, with: { version: needs.foundry } })
+  if (needs.buildx) steps.push({ uses: actions.buildx })
+  if (windowsPnpm) {
+    // Windows runners use PowerShell by default.
+    steps.push({
+      name: "Make the standalone pnpm binary available to Node child processes",
+      run: `# pnpm v11 adds its bin directory of CMD shims to PATH. Node's
+# shell-free spawn needs the native executable from the same setup.
+# The binary resolves dist/pnpm.mjs relative to its own location.
+$native = Join-Path $env:PNPM_HOME 'pnpm.exe'
+if (-not (Test-Path -LiteralPath $native)) {
+  Copy-Item -LiteralPath (Join-Path $env:PNPM_HOME '../win-x64/pnpm.exe') -Destination $native -ErrorAction Stop
+}
+$env:Path = "$env:PNPM_HOME;$env:Path"
+node -e "require('node:child_process').execFileSync('pnpm', ['--version'], {stdio: 'inherit'})"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$env:PNPM_HOME >> $env:GITHUB_PATH`
+    })
   }
   if (needs.browser !== undefined) {
     const executable = needs.browser.executable
@@ -654,6 +688,13 @@ export const artifactSteps = (upload: CiToolchain.ArtifactUpload): ReadonlyArray
     const destination = source.as === undefined
       ? root
       : `"$RUNNER_TEMP/${artifact}/${CiToolchain.validatePath(source.as, "artifact destination")}"`
+    // A successful browser run may have no failure screenshots. Skip an
+    // unexpanded glob, but still propagate errors copying matched files.
+    if (source.from.includes("*")) {
+      return `for file in ${from}; do
+  if [ -e "$file" ]; then cp -R -- "$file" ${destination}; fi
+done`
+    }
     return `cp -R -- ${from} ${destination}`
   })
   return [

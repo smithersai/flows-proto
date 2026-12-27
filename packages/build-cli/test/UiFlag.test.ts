@@ -190,7 +190,9 @@ describe("--ui under a pipe", () => {
     pretendTTY(false)
     const served = await serve(root, ["//:good"], false)
     expect(served.exitCode).toBe(0)
-    expect(served.stderr).toMatch(
+    const warning = process.platform === "darwin" ? "" : "//:good  sandbox: unenforced on this platform\n"
+    expect(served.stderr.slice(0, warning.length)).toBe(warning)
+    expect(served.stderr.slice(warning.length)).toMatch(
       /^\/\/:good {2}ran {2}\d+(?:\.\d)?m?s\n1 targets: 0 hit, 1 ran, 0 failed, 0 skipped \(/
     )
     expect(served.envelope).toContain("ok: true")

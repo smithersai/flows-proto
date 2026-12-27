@@ -76,14 +76,12 @@ describe("Smithers.file compile-time opt-in", () => {
   const packageRoot = NodePath.resolve(import.meta.dirname, "..")
   const compiler = NodePath.join(packageRoot, "node_modules", "typescript", "bin", "tsc")
 
-  const compile = async (path: string, generated: boolean): Promise<ReturnType<typeof spawnSync>> => {
+  const compile = async (paths: ReadonlyArray<string>, generated: boolean): Promise<ReturnType<typeof spawnSync>> => {
     const source = NodePath.join(root, "fixture.ts")
     const registry = NodePath.join(root, "known-files.d.ts")
     const config = NodePath.join(root, "tsconfig.json")
-    await Fs.writeFile(
-      source,
-      `import { Smithers } from "@smthrs/targets"\nSmithers.file(${JSON.stringify(path)})\n`
-    )
+    const calls = paths.map((path) => `Smithers.file(${JSON.stringify(path)})`).join("\n")
+    await Fs.writeFile(source, `import { Smithers } from "@smthrs/targets"\n${calls}\n`)
     if (generated) {
       await Fs.writeFile(
         registry,
@@ -120,18 +118,19 @@ describe("Smithers.file compile-time opt-in", () => {
   }
 
   it("accepts a generated good path and rejects a generated bad path", async () => {
-    const good = await compile("//good.txt", true)
-    expect(good.status, String(good.stdout) + String(good.stderr)).toBe(0)
-
-    const bad = await compile("//missing.txt", true)
-    expect(bad.status).toBe(2)
-    expect(bad.stdout).toContain(
+    // Type-check both calls in one program. Only the second call may produce a diagnostic.
+    const result = await compile(["//good.txt", "//missing.txt"], true)
+    expect(result.status, String(result.stdout) + String(result.stderr)).toBe(2)
+    const errors = String(result.stdout).split(/\r?\n/).filter((line) => line.includes("error TS"))
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain("fixture.ts(3,")
+    expect(errors[0]).toContain(
       `Argument of type '"//missing.txt"' is not assignable to parameter of type`
     )
   })
 
   it("keeps ungenerated workspaces on the string fallback", async () => {
-    const fallback = await compile("//missing.txt", false)
+    const fallback = await compile(["//missing.txt"], false)
     expect(fallback.status, String(fallback.stdout) + String(fallback.stderr)).toBe(0)
   })
 })
