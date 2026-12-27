@@ -62,6 +62,8 @@
 
 ### Fixed
 
+- `Cell.extract` preserves triple backticks surrounded by text in a cell. A wider opening fence also lets a cell quote a shorter fence on its own line.
+
 - Replaced `Sandbox.ts`'s one `v8 ignore start`/`stop` range with a directive per line, and brought `packages/flows`' coverage-ignore inventory back in step with the harness. The range form is forbidden outright — it hides an arbitrarily large region behind a single allowlist count — and it had held `@smthrs/flows`' conformance suite red since it landed. The inventory had also drifted: `CellTurn.ts` and `CellValidation.ts` were absent, `QuickJSSandbox.ts` read 3 against 5, and `Sandbox.ts` read 1 against 6. No line's coverage changes; `@smthrs/harness` stays at 100% in all four categories.
 
 - Bounded the flow name a `CallLedger` line carries, and the same name in the salvage note a raised frame writes. A call names whatever string the cell passed to `ctx.call`, and a name matching no descriptor still settles — as a failure saying so — so `ctx.call("Z".repeat(50000), {})`, one short line of JavaScript, put fifty kilobytes into durable controller state, into the journal, and into every remaining frame's prompt, thirty times over at the ledger's own bound. Every rendered field of a ledger line is now clipped to `CallLedger.width`, which is what the module already claimed. A real flow name is far under it, so nothing callable renders differently.

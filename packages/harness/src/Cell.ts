@@ -657,7 +657,11 @@ export const callFailure = (result: CallResult): Schema.Json => {
   }
 }
 
-const fenced = /```(?<info>[^\n`]*)\n(?<body>[\s\S]*?)\n?```/g
+// A close must be at least as wide as the opener and start or end a line.
+// This keeps compact closes and prose after a closing line marker, while a
+// run surrounded by text stays in the body. Use a wider fence to quote a
+// shorter marker on a line of its own.
+const fenced = /(?<!`)(?<f>`{3,})(?<info>[^\n`]*)\n(?<body>[\s\S]*?)\n?(?:(?<=\n)\k<f>`*|(?<!`)\k<f>`*(?=[ \t]*$))/gm
 
 const languageOf = (info: string): Language | undefined => {
   const tokens = info.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0)
