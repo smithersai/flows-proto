@@ -63,9 +63,18 @@ const serialize = (value: unknown, ancestors: WeakSet<object>): string | undefin
       return serialize(value.toJSON(), ancestors)
     }
     if (Array.isArray(value)) {
-      const items = value.map((item) =>
-        item === undefined || typeof item === "symbol" ? "null" : serialize(item, ancestors)
-      )
+      const items: Array<string> = []
+      const length = value.length
+      for (let index = 0; index < length; index++) {
+        if (!Object.hasOwn(value, index)) {
+          throw new TypeError("Sparse array is not valid JSON")
+        }
+        const item: unknown = value[index]
+        // The schema omits functions. Other missing JSON representations keep their slot.
+        if (typeof item !== "function") {
+          items.push(serialize(item, ancestors) ?? "null")
+        }
+      }
       return `[${items.join(",")}]`
     }
     const record = value as Record<string, unknown>
