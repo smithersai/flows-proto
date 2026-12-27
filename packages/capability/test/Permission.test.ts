@@ -156,6 +156,13 @@ describe("Permission policy", () => {
     expect(evaluate(revoked, capability)).toBe("deny")
   })
 
+  it("lets a later matching ask replace an earlier allow", () => {
+    const allowed = [rule("allow", "fs:read", "/workspace/readme.md")]
+    const ask = [rule("ask", "fs:read", "/workspace/readme.md")]
+    expect(evaluate([allowed], capability)).toBe("allow")
+    expect(evaluate([allowed, ask], capability)).toBe("ask")
+  })
+
   it("defaults to ask when no rule matches", () => {
     expect(
       evaluate(

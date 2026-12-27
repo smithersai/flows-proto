@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema"
 import { describe, expect, it } from "vitest"
 import { GraphBuildError, GraphBuildErrorCode } from "../src/GraphBuildError.ts"
 
@@ -13,6 +14,10 @@ describe("GraphBuildError", () => {
     expect(error._tag).toBe("@smthrs/plan/GraphBuildError")
     expect(error.code).toBe("recursion_requires_boundary")
     expect(error.node).toBe("counter/count-to-100")
+  })
+
+  it("rejects an unrecognized code at decode time", () => {
+    expect(() => Schema.decodeUnknownSync(GraphBuildErrorCode)("unknown_build_error")).toThrow()
   })
 
   it("closes the code set", () => {

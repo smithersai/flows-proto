@@ -16,6 +16,7 @@ describe("CommandLine.render", () => {
 
   it("single-quotes anything with whitespace, an empty argument, or a metacharacter", () => {
     expect(CommandLine.render(ChildProcess.make("echo", ["a b"]))).toBe("echo 'a b'")
+    expect(CommandLine.render(ChildProcess.make("echo", []))).toBe("echo")
     expect(CommandLine.render(ChildProcess.make("echo", [""]))).toBe("echo ''")
     expect(CommandLine.render(ChildProcess.make("echo", ["a;rm -rf /"]))).toBe("echo 'a;rm -rf /'")
   })

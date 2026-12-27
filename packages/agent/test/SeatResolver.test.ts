@@ -86,6 +86,17 @@ describe("SeatResolver service", () => {
     expect(failure.message).toBe("No seat resolver is configured")
   })
 
+  it("provides the default refusal through the layer without overrides", async () => {
+    const failure = await Effect.runPromise(
+      Effect.gen(function*() {
+        const seats = yield* SeatResolver.SeatResolver
+        return yield* Effect.flip(seats.resolve("test:missing"))
+      }).pipe(Effect.provide(SeatResolver.layerNoop()))
+    )
+    expect(failure).toBeInstanceOf(Seat.SeatUnresolved)
+    expect(failure.seat).toBe("test:missing")
+  })
+
   it("takes an override for its one method, as a value and as a layer", async () => {
     const model = { stream: () => Effect.die("unused") } as never
     const route = { prepare: () => Effect.die("unused") } as never

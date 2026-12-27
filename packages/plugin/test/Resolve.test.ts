@@ -21,11 +21,12 @@ const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.runPromise(effec
 describe("Resolve.resolve", () => {
   it("flattens nested arrays and drops falsy entries", async () => {
     const sink: Array<string> = []
-    const resolved = await run(Resolve.resolve([
+    const preset = [
       observer("a", sink),
       false,
       [observer("b", sink), null, [undefined, observer("c", sink)]]
-    ]))
+    ] as const
+    const resolved = await run(Resolve.resolve(preset))
     expect(resolved.plugins.map((plugin) => plugin.name)).toEqual(["a", "b", "c"])
     expect(namesFor(resolved, "configResolved")).toEqual(["a", "b", "c"])
   })

@@ -32,6 +32,13 @@ describe("Sha256", () => {
     expect(decode("hello")).toBe(decode(new TextEncoder().encode("hello")))
   })
 
+  it("accepts a byte view and rejects its raw backing buffer", () => {
+    const bytes = new TextEncoder().encode("abc")
+    const result = Schema.decodeUnknownEffect(Sha256)(bytes.buffer).pipe(Effect.provide(NodeCrypto.layer))
+    expect(Effect.runSync(Effect.flip(result))._tag).toBe("SchemaError")
+    expect(decode(bytes)).toBe(ABC_DIGEST)
+  })
+
   it("produces a validated lowercase digest", () => {
     const digest = decode("hello")
     expect(Schema.decodeUnknownSync(Sha256.Digest)(digest)).toBe(digest)

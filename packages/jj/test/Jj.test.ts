@@ -21,8 +21,10 @@ describe("jjError", () => {
   })
 
   it("omits the description clause when none is given and honors a module override", () => {
-    expect(Jj.jjError({ code: "unknown", module: "NodeJj", method: "status" }).message)
-      .toBe("unknown: NodeJj.status")
+    const options = { code: "unknown", module: "NodeJj", method: "status" } as const
+    const omitted = Jj.jjError(options).message
+    expect(omitted).toBe("unknown: NodeJj.status")
+    expect(Jj.jjError({ ...options, description: "" }).message).toBe(omitted)
   })
 })
 

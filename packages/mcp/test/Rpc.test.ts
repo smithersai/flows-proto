@@ -8,6 +8,14 @@ describe("Rpc.encode", () => {
     expect(text).toBe(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })}\n`)
   })
 
+  it("keeps embedded LF and CRLF inside a single request frame", () => {
+    const params = { text: "one\ntwo\r\nthree" }
+    const request = { jsonrpc: "2.0", id: 7, method: "tools/call", params } as const
+    const text = new TextDecoder().decode(Rpc.encode(request))
+    expect(text.indexOf("\n")).toBe(text.length - 1)
+    expect(JSON.parse(text)).toEqual(request)
+  })
+
   it("omits id for a notification", () => {
     const frame = Rpc.encode({ jsonrpc: "2.0", method: "notifications/initialized" })
     const text = new TextDecoder().decode(frame)

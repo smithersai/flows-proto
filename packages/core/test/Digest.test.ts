@@ -73,4 +73,11 @@ describe("Digest.digest", () => {
       const injected = yield* Schema.decodeUnknownEffect(Sha256)(view.slice())
       expect(Digest.digest(view)).toBe(injected)
     })))
+
+  it.effect("provides the platform digest through Digest.layer", () =>
+    Effect.gen(function*() {
+      const program = Schema.decodeUnknownEffect(Sha256)("layer parity")
+      const expected = yield* Effect.provide(program, NodeCrypto.layer)
+      expect(yield* Effect.provide(program, Digest.layer)).toBe(expected)
+    }))
 })

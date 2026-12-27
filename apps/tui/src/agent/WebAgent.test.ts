@@ -61,6 +61,17 @@ describe("createWebAgent", () => {
 })
 
 describe("createWebAgent", () => {
+  test("reports bounded JSON error detail without publishing frames", async () => {
+    const frames: Array<AgentTurnFrame> = []
+    const fetchImpl: FetchLike = async () => Response.json({ message: "x".repeat(321) }, { status: 503 })
+    const agent = createWebAgent((frame) => frames.push(frame), { baseUrl: "http://localhost:8787", fetchImpl })
+    expect(await agent.start(request)).toEqual({
+      status: "error",
+      message: `Smithers web agent failed (HTTP 503): ${"x".repeat(320)}`
+    })
+    expect(frames).toEqual([])
+  })
+
   test("publishes a terminal error when the stream ends after a delta", async () => {
     const fetchImpl: FetchLike = async () => new Response(
       JSON.stringify({ runId: "run-1", type: "delta", kind: "text", text: "partial" }) + "\n",

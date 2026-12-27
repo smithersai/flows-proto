@@ -91,4 +91,11 @@ describe("ModelError.retryable", () => {
       expect(new ModelError({ code: "quota_exceeded", message: "Quota exhausted", httpStatus }).retryable).toBe(false)
     }
   })
+
+  it("retries unknown errors at both ends of the 5xx range", () => {
+    for (const [httpStatus, retryable] of [[499, false], [500, true], [599, true], [600, false]] as const) {
+      const error = new ModelError({ code: "unknown", message: "status", httpStatus })
+      expect(error.retryable).toBe(retryable)
+    }
+  })
 })

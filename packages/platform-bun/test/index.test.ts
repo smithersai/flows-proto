@@ -36,6 +36,7 @@ describe("@smthrs/platform-bun barrel", () => {
       KernelFileSystem.AtomicFileSystemTypeId
     ]
     expect(atomic).toBeDefined()
+    expect(typeof atomic?.execute).toBe("function")
   })
 })
 

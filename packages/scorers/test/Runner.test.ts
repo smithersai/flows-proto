@@ -97,6 +97,17 @@ describe("Runner", () => {
     expect(stopped).toBe(true)
   })
 
+  it("preserves the observation keys and a zero timestamp without leaking the failure", () => {
+    const result = Runner.inconclusive({ ...job("target"), at: 0 }, new Error("internal detail"))
+    expect(result).toStrictEqual({
+      targetStepKey: "target",
+      scorerKey: "s",
+      kind: "inconclusive",
+      reason: "Scorer execution was inconclusive",
+      at: 0
+    })
+  })
+
   it("turns scorer failures into typed inconclusive observations", async () => {
     const seen: Array<ScoreStore.Observation> = []
     const store = ScoreStore.make({

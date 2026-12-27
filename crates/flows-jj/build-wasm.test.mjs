@@ -47,6 +47,10 @@ test("rustcCommitHash extracts the commit-hash line of rustc -vV", () => {
   assert.equal(rustcCommitHash(verboseVersion), "29483883eed69d5fb4db01964cdf2af4d86e9cb2")
 })
 
+test("rustcCommitHash refuses an explicit unknown commit", () => {
+  assert.throws(() => rustcCommitHash("rustc 1.89.0\ncommit-hash: unknown"), /commit-hash/)
+})
+
 test("rustcCommitHash rejects output without a commit-hash line", () => {
   assert.throws(() => rustcCommitHash("rustc 1.89.0"), /commit-hash/)
 })

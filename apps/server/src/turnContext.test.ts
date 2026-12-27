@@ -75,6 +75,19 @@ describe("product worker turn context", () => {
     }
   })
 
+  test("rejects a null GitHub object in an otherwise valid context", async () => {
+    const response = await worker.fetch(
+      post({
+        runId: "run-null-github",
+        messages: [{ role: "user", content: "hi" }],
+        instructions: "Be brief.",
+        context: { ...context, github: null }
+      }),
+      assetsEnv()
+    )
+    expect(response.status).toBe(400)
+  })
+
   test("rejects a malformed context with 400", async () => {
     const response = await worker.fetch(
       post({

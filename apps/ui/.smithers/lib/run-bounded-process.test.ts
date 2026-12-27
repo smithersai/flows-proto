@@ -35,6 +35,20 @@ describe("runBoundedProcess output capture", () => {
 		expect(result.overflowed).toBe(false);
 	});
 
+	test("stdout and stderr can each fill the byte budget independently", async () => {
+		const result = await runBoundedProcess(
+			node,
+			["-e", "process.stdout.write('aaaa'); process.stderr.write('bbbb')"],
+			process.cwd(),
+			{ timeoutMs: 10_000, maxCaptureBytes: 4 },
+		);
+		expect(result.stdout).toBe("aaaa");
+		expect(result.stderr).toBe("bbbb");
+		expect(result.overflowed).toBe(false);
+		expect(result.exitCode).toBe(0);
+		expect(result.passed).toBe(true);
+	});
+
 	test("a multibyte stream over the budget is cut on a valid UTF-8 boundary", async () => {
 		// 100 × 'é' (2 bytes each) = 200 bytes against a 65-byte budget: the cut
 		// lands on byte 65, mid-sequence, and must decode as 32 'é' + U+FFFD.

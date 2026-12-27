@@ -22,6 +22,18 @@ describe("WithCache", () => {
     }
   })
 
+  it("rejects declared effects that are expected or have a non-sealed tier", () => {
+    for (const options of [{ mode: "expected" }, { mode: "hermetic", tier: "compensable" }] as const) {
+      const inner = Flow.make({
+        input: Schema.String,
+        output: Schema.String,
+        effects: Effects.make({ reads: [], writes: [], onConflict: "serialize", ...options }),
+        body: (input) => Node.succeed(input)
+      })
+      expect(() => WithCache.withCache(inner)).toThrow(expect.objectContaining({ code: "invalid_decorator" }))
+    }
+  })
+
   it("marks the wrapper sealed without emitting an unconsumed marker", () => {
     const inner = Flow.make({
       name: "read",

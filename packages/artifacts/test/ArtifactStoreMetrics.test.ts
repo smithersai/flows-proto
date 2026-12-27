@@ -29,4 +29,18 @@ describe("ArtifactStoreMetrics", () => {
         }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
       )
     }))
+
+  it.effect("counts a zero-byte round trip as one put and one get", () =>
+    withCrypto(
+      Effect.gen(function*() {
+        const artifacts = ArtifactStore.makeMemory()
+        const puts = yield* count(ArtifactStoreMetrics.puts)
+        const gets = yield* count(ArtifactStoreMetrics.gets)
+        const digest = yield* artifacts.put(new Uint8Array(0))
+        const restored = yield* artifacts.get(digest)
+        expect(restored.byteLength).toBe(0)
+        expect(yield* count(ArtifactStoreMetrics.puts)).toBe(puts + 1)
+        expect(yield* count(ArtifactStoreMetrics.gets)).toBe(gets + 1)
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
+    ))
 })

@@ -42,7 +42,7 @@ const runJournal = <A, E>(effect: Effect.Effect<A, E, Journal.Journal>) =>
   effect.pipe(Effect.provide(TestJournal.layer()), Effect.scoped)
 
 describe("Notification projection", () => {
-  it("rejects malformed owned event payloads", () => {
+  it("ignores malformed owned events without disturbing prior admissions", async () => {
     const malformedAdmitted = new JournalEvent.Entry({
       ...input(NotificationEvent.AdmittedEventType, {
         notification: { _tag: "human-followup", id: 1, payload: null },
@@ -68,6 +68,13 @@ describe("Notification projection", () => {
 
     expect(NotificationEvent.fromEntry(malformedAdmitted)._tag).toBe("None")
     expect(NotificationEvent.fromEntry(malformedPromoted)._tag).toBe("None")
+
+    const populated = NotificationState.admit(Projection.derive.initial, notification("one"), 0).state
+    const expected = NotificationState.admit(Projection.derive.initial, notification("one"), 0).state
+    const afterAdmitted = await Effect.runPromise(Projection.derive.reduce(populated, malformedAdmitted))
+    expect(afterAdmitted).toEqual(expected)
+    const afterPromoted = await Effect.runPromise(Projection.derive.reduce(afterAdmitted, malformedPromoted))
+    expect(afterPromoted).toEqual(expected)
   })
 
   it("replays admitted events to the same state as the pure fold", async () => {

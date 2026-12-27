@@ -51,6 +51,21 @@ describe("Flows", () => {
     expect(result.local?.value).toEqual({ content: "no tags", tags: [] })
   })
 
+  it("keeps the same key independent across project and global history", async () => {
+    const values = await Effect.runPromise(
+      Effect.gen(function*() {
+        const store = yield* MemoryStore.MemoryStore
+        const key = "release"
+        yield* Flows.runRemember({ bank: "project", key, text: "local" })
+        yield* Flows.runRemember({ bank: "global-history", key, text: "shared" })
+        const local = yield* store.getFact({ namespace: { kind: "flow", id: "project" }, key })
+        const global = yield* store.getFact({ namespace: { kind: "global", id: "history" }, key })
+        return [local?.value, global?.value]
+      }).pipe(Effect.provide(TestMemory.layer))
+    )
+    expect(values).toEqual([{ content: "local", tags: [] }, { content: "shared", tags: [] }])
+  })
+
   it("delegates the recall handler to the installed recall service", async () => {
     const rows = await Effect.runPromise(
       Flows.handlers.recall({ banks: ["flow-one", "flow-two"], query: "durable" }).pipe(

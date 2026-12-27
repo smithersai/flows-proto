@@ -147,3 +147,14 @@ describe("Gate audit precedence", () => {
     })
   })
 })
+
+describe("Gate.ciGrade", () => {
+  it("returns a zero exit code for a passing verdict", () => {
+    expect(Gate.ciGrade({ _tag: "Passed" })).toEqual({ exitCode: 0, summary: "passed" })
+  })
+
+  it("retains the order of all inconclusive reasons in the CI summary", () => {
+    const grade = Gate.ciGrade({ _tag: "Inconclusive", reasons: ["run failed", "audit missing"] })
+    expect(grade).toEqual({ exitCode: 5, summary: "inconclusive: run failed; audit missing" })
+  })
+})

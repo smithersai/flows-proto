@@ -87,6 +87,10 @@ test("the judgment schema pins the doctrine vocabulary and rejects thin answers"
     rationale: "r".repeat(40),
   }
   expect(schema.safeParse(ok).success).toBe(true)
+  for (const key of Object.keys(ok)) {
+    const partial = Object.fromEntries(Object.entries(ok).filter(([field]) => field !== key))
+    expect(schema.safeParse(partial).success).toBe(false)
+  }
   // An invented rule name would silently pass every outputContains assertion.
   expect(schema.safeParse({ ...ok, rule: "second-review" }).success).toBe(false)
   expect(schema.safeParse({ ...ok, verdict: "maybe" }).success).toBe(false)

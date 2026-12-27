@@ -65,3 +65,14 @@ describe("the status card", () => {
     }
   })
 })
+
+test("grant confirmation requires a positive dollar amount", () => {
+  const grant = (amountUsd: number) =>
+    CardSchema.safeParse({ ...base, kind: "grant-confirm", payload: { login: "ada", amountUsd, phase: "confirm" } })
+  expect(grant(0.01).success).toBe(true)
+  for (const value of [0, -0.01]) {
+    const result = grant(value)
+    expect(result.success).toBe(false)
+    if (!result.success) expect(result.error.issues[0]?.path).toEqual(["payload", "amountUsd"])
+  }
+})

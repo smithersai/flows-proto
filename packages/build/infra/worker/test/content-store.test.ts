@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { makeContentStore } from "../index.ts"
+import { maxArtifactBodyBytes } from "../protocol.ts"
 
 const digestOf = (text: string): string => createHash("sha256").update(text).digest("hex")
 const digestBytes = (digest: string): ArrayBuffer =>
@@ -18,6 +19,24 @@ const object = (
   }) as unknown as R2ObjectBody
 
 describe("R2 content store", () => {
+  it.each([
+    { field: "key", value: digestOf("different") },
+    { field: "size", value: -1 },
+    { field: "size", value: 0.5 },
+    { field: "size", value: maxArtifactBodyBytes + 1 }
+  ])("rejects invalid $field metadata ($value) on both reads and presence checks", async ({ field, value }) => {
+    const digest = digestOf("artifact")
+    const invalid = { ...object(digest, { checksum: digestBytes(digest) }), [field]: value }
+    const bucket = {
+      get: async () => invalid,
+      head: async () => invalid
+    } as unknown as R2Bucket
+    const store = makeContentStore(bucket)
+
+    await expect(store.get(digest)).rejects.toThrow(/outside the content-store invariant/)
+    await expect(store.has(digest)).rejects.toThrow(/outside the content-store invariant/)
+  })
+
   it("refuses reads and presence claims without a verified provider checksum", async () => {
     const digest = digestOf("artifact")
     const legacy = object(digest, {})

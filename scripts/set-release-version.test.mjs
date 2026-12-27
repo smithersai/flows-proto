@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mismatches, readManifests, retarget } from "./set-release-version.mjs"
+import { main, mismatches, readManifests, retarget } from "./set-release-version.mjs"
 
 const workspaceNames = new Set(["@smthrs/kernel", "@smthrs/flows"])
 
@@ -16,6 +16,15 @@ const example = {
     vitest: "4.1.9"
   }
 }
+
+test("main rejects a missing version in write and check modes", () => {
+  assert.throws(() => main([]), /usage: node scripts/)
+  assert.throws(() => main(["--check"]), /usage: node scripts/)
+})
+
+test("main asks for the bare version when checking a tag", () => {
+  assert.throws(() => main(["--check", "v1.2.3"]), /pass the version, not the tag: 1\.2\.3/)
+})
 
 test("retarget moves the version and the exact workspace ranges together", () => {
   assert.deepEqual(retarget(example, "0.1.0-next.0", workspaceNames), {

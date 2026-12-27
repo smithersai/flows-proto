@@ -90,6 +90,28 @@ describe("ControlSchema", () => {
     })
   })
 
+  it("keeps a plan absent when a card carries no nodes", () => {
+    const envelope = { capabilities: [], flows: [], budget: { tokens: 1, milliseconds: 1 }, host: "local" }
+    const card = {
+      planId: "empty",
+      flowId: "review/empty",
+      digest: "sha256:empty",
+      inputSummary: "Empty plan",
+      envelope,
+      deployClass: false,
+      nodes: [],
+      approval: {
+        target: { _tag: "Plan", planId: "empty", digest: "sha256:empty", envelope },
+        scope: "run",
+        idempotencyKey: "approve:empty"
+      }
+    } as const
+    const encoded = Schema.encodeSync(ControlSchema.PlanCard)(card)
+    const decoded = Schema.decodeUnknownSync(ControlSchema.PlanCard)(encoded)
+    expect(decoded).not.toHaveProperty("plan")
+    expect(decoded.nodes).toEqual([])
+  })
+
   it("round-trips an envelope", () => {
     roundTrip(ControlSchema.Envelope, {
       capabilities: ["proc:spawn"],

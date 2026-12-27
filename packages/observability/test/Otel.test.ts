@@ -15,4 +15,10 @@ describe("Otel", () => {
     )
     expect(result).toBe("ok")
   })
+
+  it("preserves typed failures through the no-op layer", async () => {
+    const failure = { reason: "stopped" }
+    const program = Effect.fail(failure).pipe(Effect.provide(Otel.layerNoop))
+    expect(await Effect.runPromise(Effect.flip(program))).toBe(failure)
+  })
 })

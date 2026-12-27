@@ -22,6 +22,13 @@ describe("requestBodyCap", () => {
     expect(requestBodyCap(1)).toBe(maxActionCacheBodyBytes + 1024 * 1024)
   })
 
+  test("switches from the action-cache floor to the artifact bound at the next byte", () => {
+    const floor = maxActionCacheBodyBytes + 1024 * 1024
+    expect(requestBodyCap(maxActionCacheBodyBytes - 1)).toBe(floor)
+    expect(requestBodyCap(maxActionCacheBodyBytes)).toBe(floor)
+    expect(requestBodyCap(maxActionCacheBodyBytes + 1)).toBe(floor + 1)
+  })
+
   test("keeps the listener allocation below Bun's 128 MiB default", () => {
     expect(requestBodyCap(16 * 1024 * 1024)).toBe(17 * 1024 * 1024)
   })

@@ -88,4 +88,26 @@ describe("Names frontmatter normalization", () => {
       path: `/skills/${name}/SKILL.md`
     })).toEqual({ name, warnings: [] })
   })
+
+  it("reports a malformed name before reporting a directory mismatch", () => {
+    const result = Names.deriveFromFrontmatter({
+      fields: { name: "Review--PR" },
+      dirBasename: "review",
+      path: "/skills/review/SKILL.md"
+    })
+    expect(result.name).toBe("Review--PR")
+    expect(result.warnings.map((warning) => warning.code)).toEqual(["invalid_name", "directory_name_mismatch"])
+  })
+
+  it("uses the directory name for non-string and blank names without a mismatch warning", () => {
+    for (const name of [42, null, "   "]) {
+      const result = Names.deriveFromFrontmatter({
+        fields: { name },
+        dirBasename: "review",
+        path: "/skills/review/SKILL.md"
+      })
+      expect(result.name).toBe("review")
+      expect(result.warnings.map((warning) => warning.code)).toEqual(["invalid_name"])
+    }
+  })
 })

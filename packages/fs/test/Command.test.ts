@@ -47,6 +47,10 @@ describe("Command", () => {
     }
   })
 
+  it("preserves zero when encoding a numeric output", async () => {
+    expect(await Effect.runPromise(SchemaBridge.encodeOutput(Schema.Number, 0))).toBe(0)
+  })
+
   it("classifies output schema failures as encoding failures", async () => {
     const exit = await Effect.runPromise(
       Effect.exit(SchemaBridge.encodeOutput(Schema.Number, "not-a-number"))

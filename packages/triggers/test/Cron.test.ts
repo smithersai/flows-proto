@@ -13,6 +13,16 @@ describe("Cron", () => {
     expect(exit._tag).toBe("Failure")
   })
 
+  it("stops at the earliest two occurrences when later hours are also in range", async () => {
+    const cron = await Effect.runPromise(Cron.parse("0 * * * *", "UTC"))
+    const start = new Date("2026-01-01T00:00:00.000Z")
+    const end = new Date("2026-01-01T04:00:00.000Z")
+    expect(Cron.occurrencesBetween(cron, start, end, 2)).toEqual([
+      new Date("2026-01-01T01:00:00.000Z"),
+      new Date("2026-01-01T02:00:00.000Z")
+    ])
+  })
+
   it("selects only occurrences within the requested interval", async () => {
     const cron = await Effect.runPromise(Cron.parse("0 * * * *", "UTC"))
     expect(Cron.occurrencesBetween(cron, new Date("2026-01-01T00:00:00.000Z"), new Date("2026-01-01T02:00:00.000Z")))

@@ -15,6 +15,14 @@ describe("FlowEngine.Lineage", () => {
     expect(FlowEngine.Lineage.make("run-1", ["agent", "step-3"])).toBe("run-1/root/agent/step-3")
   })
 
+  it("assigns separate roots to two runs of the same flow", () => {
+    const first = FlowEngine.makeInstance(flow, "first").lineageId
+    const second = FlowEngine.makeInstance(flow, "second").lineageId
+    expect(first).toBe(FlowEngine.Lineage.root("first"))
+    expect(second).toBe(FlowEngine.Lineage.root("second"))
+    expect(second).not.toBe(first)
+  })
+
   it("is carried on the instance a runtime hands a flow", () => {
     // The frame address `(lineageId, seq)` starts here: every durable record
     // the run writes stamps this into `meta.lineageId`.

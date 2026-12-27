@@ -24,6 +24,18 @@ describe("CellHistory.make", () => {
     ])
   })
 
+  it("records once per execution of the same lazy effect", async () => {
+    const history = await run(CellHistory.make)
+    const record = history.record("repeat")
+    expect(await run(history.cells())).toEqual([])
+    await run(record)
+    await run(record)
+    expect(await run(history.cells())).toEqual([
+      { ordinal: 0, source: "repeat" },
+      { ordinal: 1, source: "repeat" }
+    ])
+  })
+
   it("reports a snapshot a later cell does not change", async () => {
     const history = await run(CellHistory.make)
     await run(history.record("first"))

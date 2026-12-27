@@ -64,9 +64,10 @@ describe("@smthrs/sync barrel", () => {
   })
 
   it("exposes the tagged error classes with their canonical tags", () => {
-    expect(new Sync.SyncError.SyncError({ code: "unknown", message: "x" })._tag).toBe(
-      "@smthrs/sync/SyncError"
-    )
+    const error = new Sync.SyncError.SyncError({ code: "unknown", message: "x" })
+    expect(error._tag).toBe("@smthrs/sync/SyncError")
+    expect(error.code).toBe("unknown")
+    expect(error.message).toBe("x")
     expect(
       new Sync.SyncError.SyncGapError({ runId: "run" as never, expectedFrom: 1, receivedFrom: 3 } as never)._tag
     ).toBe("@smthrs/sync/SyncGapError")

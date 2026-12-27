@@ -53,4 +53,21 @@ describe("TestingError.Code", () => {
     ])
     expect(literals).toEqual(expect.arrayContaining(defaultedCodes))
   })
+
+  it("keeps expected and actual capability codes distinct when provided", () => {
+    const details = { capability: "journal", operation: "append" }
+    const error = new TestingError.CapabilityContractError({
+      ...details,
+      expectedCode: "missing",
+      actualCode: "conflict"
+    })
+    expect(error.operation).toBe("append")
+    expect(error.expectedCode).toBe("missing")
+    expect(error.actualCode).toBe("conflict")
+
+    const omitted = new TestingError.CapabilityContractError(details)
+    expect(omitted.operation).toBe("append")
+    expect(omitted.expectedCode).toBeUndefined()
+    expect(omitted.actualCode).toBeUndefined()
+  })
 })

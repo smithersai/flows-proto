@@ -43,6 +43,11 @@ describe("defineAgent", () => {
 })
 
 describe("defineSandbox", () => {
+  it("leaves the other budgets absent when only wall time is specified", () => {
+    const sandbox = defineSandbox({ limits: { wallClockMs: 50 } })
+    expect(sandbox.limits).toStrictEqual({ wallClockMs: 50 })
+  })
+
   it("tags the spec and keeps the declared limits", () => {
     const sandbox = defineSandbox({ limits: { heapBytes: 1024, interruptChecks: 10, wallClockMs: 5 } })
     expect(sandbox).toEqual({ _tag: "SandboxSpec", limits: { heapBytes: 1024, interruptChecks: 10, wallClockMs: 5 } })

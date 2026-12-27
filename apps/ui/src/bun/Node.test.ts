@@ -84,6 +84,15 @@ describe("findNode", () => {
     expect(host.probed).toEqual(["/old/bin/node", "/new/bin/node"])
   })
 
+  test("continues after an existing candidate returns no version", async () => {
+    const host = fakeHost({
+      env: { PATH: "/broken/bin:/ready/bin" },
+      files: { "/broken/bin/node": null, "/ready/bin/node": "v22.19.0" }
+    })
+    expect(await findNodeWith(host)).toEqual({ path: "/ready/bin/node", version: "v22.19.0" })
+    expect(host.probed).toEqual(["/broken/bin/node", "/ready/bin/node"])
+  })
+
   test("SMITHERS_NODE wins when it qualifies", async () => {
     const host = fakeHost({
       env: { SMITHERS_NODE: "/custom/node", PATH: "/new/bin" },

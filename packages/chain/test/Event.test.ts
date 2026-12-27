@@ -56,6 +56,17 @@ describe("Event", () => {
     expect(rejected.get(1)?.observation.kind).toBe("catalog")
   })
 
+  it("indexes the last rejection per ordinal and retains the observation history", () => {
+    const events = [rejection(1, 0, "first"), rejection(1, 0, "second")]
+    const rejected = Event.rejected(events, 1)
+    expect(rejected.size).toBe(1)
+    expect(rejected.get(0)?.observation.message).toBe("second")
+    expect(Event.observations(events, 1)).toEqual([
+      { kind: "catalog", message: "first" },
+      { kind: "catalog", message: "second" }
+    ])
+  })
+
   it("collects a link's observations in journal order", () => {
     const events: ReadonlyArray<Event.Event> = [rejection(1, 0, "first"), rejection(2, 0), rejection(1, 1, "second")]
     expect(Event.observations(events, 1)).toEqual([

@@ -34,4 +34,40 @@ describe("/gateway", () => {
     )
     expect(layered).toEqual([candidate])
   })
+
+  it("forwards a quota lease to the configured resume override", async () => {
+    const lease: Gateway.SuperviseRuntime.ResumeLease = {
+      runId: "run",
+      claimant: { hostId: "host", pid: 1, nonce: "nonce" },
+      candidate: {
+        _tag: "quota-due",
+        resetAtMs: 5,
+        runRow: {
+          runId: "run",
+          status: "suspended",
+          createdAtMs: 0,
+          startedAtMs: 1,
+          finishedAtMs: null,
+          owner: null,
+          heartbeatAtMs: null,
+          claim: null,
+          claimedAtMs: null,
+          parentRunId: null,
+          cancelRequestedAtMs: null,
+          stateJson: "{}"
+        }
+      }
+    }
+    const resumed: Array<Gateway.SuperviseRuntime.ResumeLease> = []
+    const layer = Gateway.SuperviseRuntime.layerNoop({
+      resume: (value) => Effect.sync(() => void resumed.push(value))
+    })
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const runtime = yield* Gateway.SuperviseRuntime.SuperviseRuntime
+        yield* runtime.resume(lease)
+      }).pipe(Effect.provide(layer))
+    )
+    expect(resumed).toEqual([lease])
+  })
 })

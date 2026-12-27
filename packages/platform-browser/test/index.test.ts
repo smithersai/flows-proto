@@ -5,7 +5,8 @@
  * up — the failure mode the function signature exists to prevent.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, Stream } from "effect"
+import * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import * as NodeFsPromises from "node:fs/promises"
 import * as BrowserChildProcessSpawner from "../src/BrowserChildProcessSpawner/index.ts"
@@ -53,4 +54,12 @@ describe("BrowserServices", () => {
 
       expect(services).toEqual({ spawned: "function", exists: false, normalized: "/a/c" })
     }))
+
+  it.effect("runs the caller's bash adapter through the aggregate layer", () =>
+    Effect.gen(function*() {
+      const spawner = yield* ChildProcessSpawner
+      const handle = yield* spawner.spawn(ChildProcess.make("probe"))
+      expect(yield* Stream.mkString(Stream.decodeText(handle.stdout))).toBe("probe")
+      expect(yield* handle.exitCode).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(BrowserServices.layer({ bash, fs: NodeFsPromises }))))
 })
