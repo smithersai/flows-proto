@@ -124,13 +124,12 @@ export const run = Effect.fn("HttpPost.run")(function*(
     )
   }
   const client = yield* HttpClient.HttpClient
-  const request = HttpClientRequest.post(input.url).pipe(
-    HttpClientRequest.setHeaders({
-      "content-type": input.contentType ?? "application/json",
-      ...input.headers
-    }),
-    HttpClientRequest.bodyText(input.body)
-  )
+  const post = HttpClientRequest.setHeaders(HttpClientRequest.post(input.url), {
+    "content-type": input.contentType ?? "application/json",
+    ...input.headers
+  })
+  // bodyText sets the media type again from its own metadata.
+  const request = HttpClientRequest.bodyText(post, input.body, post.headers["content-type"])
   const response = yield* client.execute(request).pipe(
     Effect.mapError((error) => requestError(input.url, error))
   )

@@ -22,6 +22,10 @@
 
 ### Fixed
 
+- `websearch` now reports failed Exa requests and missing results as errors. Empty result lists still succeed, and null display fields use the same defaults as omitted fields.
+- `http-post` sends the requested media type and defaults to `application/json`.
+- `edit` and `apply_patch` preserve a leading UTF-8 marker and reject malformed UTF-8 before rewriting a file. Moving a patch to another spelling of the same path keeps the updated file.
+
 - Made `edit` report the nearest actual region on a miss, as raw quotable bytes rather than line-number-prefixed text; two benchmark runs burned their whole frame budget on whitespace-guessing loops. Prior art: `reference/opencode` `tool/edit.ts`, where this deviates deliberately by refusing to apply a loose match.
 
 - Stopped `grep` and `glob` walks from descending into version-control, dependency, and cache directories; one `.git` descent held a frame for its whole evaluation ceiling.

@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
 import * as ApplyPatchText from "./internal/ApplyPatch.ts"
 import { capability, envelope } from "./internal/Declaration.ts"
+import * as EditableText from "./internal/EditableText.ts"
 import * as Preserve from "./internal/Preserve.ts"
 import * as StdError from "./StdError.ts"
 
@@ -92,7 +93,6 @@ const ioError = (message: string, path: string): StdError.StdError =>
   new StdError.StdError({ code: "command_failed", message, path })
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
 
 /**
  * Parses and applies a V4A patch through the permission-aware kernel
@@ -152,8 +152,7 @@ export const run = Effect.fn("ApplyPatch.run")(function*(
         break
       }
       case "update": {
-        const original = yield* fileSystem.readFile(hunk.path).pipe(
-          Effect.map((bytes) => decoder.decode(bytes)),
+        const bytes = yield* fileSystem.readFile(hunk.path).pipe(
           Effect.mapError(() =>
             new StdError.StdError({
               code: "not_found",
@@ -162,9 +161,10 @@ export const run = Effect.fn("ApplyPatch.run")(function*(
             })
           )
         )
+        const { content, prefix } = yield* EditableText.decode(bytes, hunk.path)
         let contents: string
         try {
-          contents = ApplyPatchText.deriveNewContents(original, hunk.path, hunk.chunks)
+          contents = ApplyPatchText.deriveNewContents(content, hunk.path, hunk.chunks)
         } catch (error) {
           return yield* Effect.fail(
             new StdError.StdError({
@@ -183,10 +183,10 @@ export const run = Effect.fn("ApplyPatch.run")(function*(
             )
           }
         }
-        yield* Preserve.writeFile(fileSystem, destination, encoder.encode(contents)).pipe(
+        yield* Preserve.writeFile(fileSystem, destination, encoder.encode(prefix + contents)).pipe(
           Effect.mapError(() => ioError(`Failed to write file ${destination}`, destination))
         )
-        if (hunk.movePath !== undefined && hunk.movePath !== hunk.path) {
+        if (hunk.movePath !== undefined && path.resolve(hunk.movePath) !== path.resolve(hunk.path)) {
           yield* fileSystem.remove(hunk.path).pipe(
             Effect.mapError(() => ioError(`Failed to remove original ${hunk.path}`, hunk.path))
           )

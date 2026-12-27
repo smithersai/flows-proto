@@ -180,7 +180,7 @@ describe("Edit anchoring", () => {
     })
     const host = Layer.succeed(FileSystem.FileSystem)(FileSystem.makeNoop({
       stat: () => Effect.succeed(info(mode)),
-      readFileString: () => Effect.succeed("value = 1\n"),
+      readFile: () => Effect.succeed(new TextEncoder().encode("value = 1\n")),
       writeFileString: () =>
         Effect.sync(() => {
           // A host that writes by replacing the file loses its bits.

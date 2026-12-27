@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Schema from "effect/Schema"
 import { capability, envelope } from "./internal/Declaration.ts"
+import * as EditableText from "./internal/EditableText.ts"
 import * as Match from "./internal/Match.ts"
 import * as Preserve from "./internal/Preserve.ts"
 import * as StdError from "./StdError.ts"
@@ -188,12 +189,13 @@ export const run = Effect.fn("Edit.run")(function*(
       invalid(input.path, "oldString must not be empty; use the write flow to create a file")
     )
   }
-  const content = yield* fileSystem.readFileString(input.path).pipe(
+  const bytes = yield* fileSystem.readFile(input.path).pipe(
     Effect.mapError(() =>
       new StdError.StdError({ code: "not_found", message: `File not found: ${input.path}`, path: input.path })
     )
   )
 
+  const { content, prefix } = yield* EditableText.decode(bytes, input.path)
   const targets: Array<{ readonly start: number; readonly end: number }> = []
   if (input.oldString !== undefined) {
     const located = Match.locate(content, input.oldString)
@@ -233,7 +235,7 @@ export const run = Effect.fn("Edit.run")(function*(
     cursor = span.end
   }
   replaced += content.slice(cursor)
-  yield* Preserve.writeFileString(fileSystem, input.path, replaced).pipe(
+  yield* Preserve.writeFileString(fileSystem, input.path, prefix + replaced).pipe(
     Effect.mapError(() =>
       new StdError.StdError({ code: "command_failed", message: `Could not write ${input.path}`, path: input.path })
     )

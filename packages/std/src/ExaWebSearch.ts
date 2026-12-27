@@ -13,13 +13,13 @@ import * as WebSearch from "./WebSearch.ts"
 
 const maxResults = 20
 const ExaResult = Schema.Struct({
-  title: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.String,
-  text: Schema.optional(Schema.String),
-  publishedDate: Schema.optional(Schema.String)
+  text: Schema.optional(Schema.NullOr(Schema.String)),
+  publishedDate: Schema.optional(Schema.NullOr(Schema.String))
 })
 const ExaResponse = Schema.Struct({
-  results: Schema.optional(Schema.Array(ExaResult))
+  results: Schema.Array(ExaResult)
 })
 const freshnessDays = {
   day: 1,
@@ -83,17 +83,25 @@ export const layer = (
                 new StdError.StdError({ code: "request_failed", message: "Exa search response was invalid" })
               )
             )
+            if (response.status < 200 || response.status >= 300) {
+              return yield* Effect.fail(
+                new StdError.StdError({
+                  code: "request_failed",
+                  message: `Exa search failed (HTTP ${response.status})`
+                })
+              )
+            }
             const body = yield* Schema.decodeUnknownEffect(ExaResponse)(json).pipe(
               Effect.mapError(() =>
                 new StdError.StdError({ code: "request_failed", message: "Exa search response was invalid" })
               )
             )
             return {
-              results: (body.results ?? []).slice(0, Math.min(input.numResults ?? 8, maxResults)).map((result) => ({
+              results: body.results.slice(0, Math.min(input.numResults ?? 8, maxResults)).map((result) => ({
                 title: result.title ?? result.url,
                 url: result.url,
                 snippet: (result.text ?? "").slice(0, 2_000),
-                ...(result.publishedDate === undefined ? {} : { publishedAt: result.publishedDate })
+                ...(typeof result.publishedDate === "string" ? { publishedAt: result.publishedDate } : {})
               }))
             }
           })
