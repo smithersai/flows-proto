@@ -31,6 +31,19 @@ describe("ReviewLoop", () => {
     expect(() => ReviewLoop.make({ produce: step, review: step, revise: step, maxRounds: 0 })).toThrow(PatternError)
   })
 
+  it.effect("returns the last review at exhaustion without revising again", () =>
+    Effect.gen(function*() {
+      let revisions = 0
+      const result = yield* ReviewLoop.run("draft", {
+        maxRounds: 2,
+        produce: (input) => Effect.succeed(input),
+        review: (_output, round) => Effect.succeed({ round }),
+        revise: ({ output }) => Effect.succeed(output + ++revisions)
+      })
+      expect(revisions).toBe(1)
+      expect(result).toEqual({ approved: false, exhausted: true, output: "draft1", review: { round: 2 } })
+    }))
+
   it.effect("short-circuits operational review after approval", () =>
     Effect.gen(function*() {
       const reviewed: Array<number> = []

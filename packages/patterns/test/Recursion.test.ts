@@ -55,6 +55,15 @@ describe("Recursion", () => {
     ).toThrow(PatternError)
   })
 
+  it.each(["fuel", "depth", "fanout"])("validates the parent %s before comparing bounds", (field) => {
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const parent = { fuel: 4, depth: 4, fanout: 4, [field]: value }
+      expect(() => Recursion.recurse({ child, fuel: 1, depth: 1, fanout: 1, parent })).toThrow(PatternError)
+    }
+    const parent = { fuel: 1, depth: 1, fanout: 1, [field]: 0 }
+    expect(() => Recursion.recurse({ child, fuel: 1, depth: 1, fanout: 1, parent })).toThrow("cannot widen")
+  })
+
   it("shares the fuel budget across sibling branches", () => {
     const recursive = Recursion.recurse({ child, fuel: 3, depth: 2, fanout: 2 })
     const tree = {
@@ -64,6 +73,22 @@ describe("Recursion", () => {
 
     expect(Graph.nodes(Graph.build(recursive, tree)).filter((node) => node.kind === "FlowCall")).toHaveLength(3)
     expect(() => Graph.build(Recursion.recurse({ child, fuel: 2, depth: 2, fanout: 2 }), tree)).toThrow(PatternError)
+  })
+
+  it("requires literal child branches and lists but permits symbolic leaf payloads", () => {
+    const recursive = Recursion.recurse({ child, fuel: 4, depth: 3, fanout: 2 })
+    const composed = (children: (value: unknown) => unknown) =>
+      Flow.make({
+        input: Schema.Unknown,
+        output: Schema.Unknown,
+        body: (input) =>
+          Node.andThen(Node.succeed(input), (value) => recursive({ input: "root", children: children(value) }))
+      })
+    const tree = { input: "child", children: [{ input: "grandchild" }] }
+    expect(() => Graph.build(composed((value) => [value]), tree)).toThrow("literal tree")
+    expect(() => Graph.build(composed((value) => value), [tree])).toThrow("literal tree")
+    const graph = Graph.build(composed((value) => [{ input: value }]), "leaf")
+    expect(Graph.nodes(graph).filter((node) => node.kind === "FlowCall")).toHaveLength(3)
   })
 
   it("refuses a symbolic tree instead of silently planning one leaf", () => {

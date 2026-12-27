@@ -68,6 +68,29 @@ describe("Debate", () => {
       })
     }))
 
+  it.effect("preserves each round's transcript even when participants return it", () =>
+    Effect.gen(function*() {
+      const seen: Array<ReadonlyArray<unknown>> = []
+      const result = yield* Debate.run("topic", {
+        rounds: 2,
+        proponent: ({ transcript }) => {
+          seen.push(transcript)
+          return Effect.succeed(transcript)
+        },
+        opponent: ({ transcript }) => {
+          seen.push(transcript)
+          return Effect.succeed(transcript.length)
+        },
+        judge: ({ transcript }) => Effect.succeed(transcript)
+      })
+
+      expect(seen.map((round) => round.length)).toEqual([0, 0, 1, 1])
+      expect(JSON.parse(JSON.stringify(result))).toEqual([
+        { proponent: [], opponent: 0 },
+        { proponent: [{ proponent: [], opponent: 0 }], opponent: 1 }
+      ])
+    }))
+
   it.effect("rejects an invalid runtime round count", () =>
     Effect.gen(function*() {
       const failure = yield* Debate.run("topic", {

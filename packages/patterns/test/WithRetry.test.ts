@@ -60,6 +60,19 @@ describe("WithRetry", () => {
     expect(() => WithRetry.withRetry(inner, { attempts: Number.POSITIVE_INFINITY })).toThrow(PatternError)
   })
 
+  it.effect("reports invalid runtime bounds on the error channel without running the effect", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const task = Effect.sync(() => ++attempts)
+      for (const count of [0, 1.5, Number.NaN]) {
+        const failure = yield* WithRetry.retryEffect(task, { attempts: count }).pipe(Effect.flip)
+        expect(failure).toBeInstanceOf(PatternError)
+        expect(failure).toMatchObject({ code: "invalid_decorator" })
+      }
+      expect(attempts).toBe(0)
+      expect(yield* WithRetry.retryEffect(task, { attempts: 1 })).toBe(1)
+    }))
+
   it.effect("retries typed failures and propagates fiber interruption", () =>
     Effect.gen(function*() {
       let attempts = 0

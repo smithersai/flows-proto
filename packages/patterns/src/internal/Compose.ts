@@ -184,12 +184,22 @@ const schemaDocument = (schema: Schema.Top): string | undefined => {
   }
 }
 
-const isTop = (schema: Schema.Top): boolean => schema.ast._tag === "Any" || schema.ast._tag === "Unknown"
+const isTop = (schema: Schema.Top): boolean =>
+  (schema.ast._tag === "Any" || schema.ast._tag === "Unknown") &&
+  schema.ast.checks === undefined && schema.ast.encoding === undefined
 
 const isNever = (schema: Schema.Top): boolean => schema.ast._tag === "Never"
 
+// JSON Schema describes the encoded shape and may omit custom filters.
+const hasOpaqueConstraint = (schema: Schema.Top): boolean =>
+  schema.ast.encoding !== undefined ||
+  (schema.ast.checks ?? []).some((check) =>
+    check._tag === "FilterGroup" || check.annotations?.toJsonSchema === undefined
+  )
+
 const sameSchema = (left: Schema.Top, right: Schema.Top): boolean => {
-  if (left === right) return true
+  if (left === right || left.ast === right.ast) return true
+  if (hasOpaqueConstraint(left) || hasOpaqueConstraint(right)) return false
   const leftDocument = schemaDocument(left)
   const rightDocument = schemaDocument(right)
   return leftDocument !== undefined && rightDocument !== undefined && leftDocument === rightDocument

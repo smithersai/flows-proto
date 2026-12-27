@@ -12,9 +12,9 @@ The root entry point exports these namespaces; each is also importable from `@sm
 
 | Module         | Public exports                                                                       | Description                                                               |
 | -------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `Debate`       | `Turn`, `MakeOptions`, `make`                                                        | Builds a bounded alternating debate followed by a judge flow.             |
+| `Debate`       | `Turn`, `MakeOptions`, `RuntimeTurn`, `RuntimeOptions`, `make`, `run`                | Declares and runs a bounded alternating debate followed by a judge.       |
 | `Escalation`   | `MakeOptions`, `RuntimeOptions`, `make`, `run`                                       | Declares staged escalation and runs its effectful runtime form.           |
-| `MapReduce`    | `OnEmpty`, `MakeOptions`, `make`                                                     | Fans input out through a map flow and combines results with a reducer.    |
+| `MapReduce`    | `OnEmpty`, `MakeOptions`, `RuntimeOptions`, `make`, `run`                            | Fans input out through a map flow and combines results with a reducer.    |
 | `Panel`        | `MakeOptions`, `make`                                                                | Runs a fixed panel of flows and aggregates their outputs.                 |
 | `Pattern`      | `Slot`, `slot`, `bind`, `Decorator`, `Clipped`, `clipped`, `decorate`, `decorateAll` | Defines typed slots and the common flow-decorator composition primitives. |
 | `PatternError` | `PatternErrorCode`, `PatternError`                                                   | Defines typed pattern declaration and runtime failures.                   |
@@ -23,6 +23,10 @@ The root entry point exports these namespaces; each is also importable from `@sm
 | `WithApproval` | `Approved`, `Options`, `make`, `withApproval`                                        | Decorates a flow with an approval boundary.                               |
 | `WithCache`    | `Options`, `make`, `withCache`                                                       | Decorates a flow with cache policy metadata.                              |
 | `WithRetry`    | `Options`, `make`, `withRetry`, `retryEffect`                                        | Decorates a flow with retry metadata and supplies an Effect retry helper. |
+
+Use `Debate.run` for callbacks that need the accumulated transcript. Each round receives a snapshot of completed turns.
+
+For a slot or decorator with a custom filter or transformation at the top level, reuse the same schema instance. The encoded JSON Schema can omit these constraints.
 
 ```ts
 import { Debate } from "@smthrs/patterns"

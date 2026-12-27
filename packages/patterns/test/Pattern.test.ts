@@ -66,6 +66,46 @@ describe("Pattern", () => {
     ).toThrow(PatternError)
   })
 
+  it("distinguishes constrained inputs and outputs from unrefined Unknown", () => {
+    const numeric = Schema.Unknown.check(Schema.makeFilter((value: unknown) => typeof value === "number"))
+    const identity = Flow.make({ input: Schema.String, output: Schema.String, body: Node.succeed })
+    const filtered = Flow.make({ input: numeric, output: numeric, body: Node.succeed })
+    const plain = Flow.make({ input: Schema.Unknown, output: Schema.Unknown, body: Node.succeed })
+    const slot = Pattern.slot({ input: numeric, output: numeric })
+
+    expect(Pattern.bind(slot, filtered)).toBe(filtered)
+    expect(() => Pattern.bind(slot, plain)).toThrow(PatternError)
+    expect(() => Pattern.bind(Pattern.slot({ input: Schema.String, output: numeric }), identity)).toThrow(PatternError)
+    expect(() => Pattern.bind(Pattern.slot({ input: Schema.String, output: Schema.Unknown }), filtered)).toThrow(
+      PatternError
+    )
+  })
+
+  it("distinguishes custom filters and transformations with the same encoded schema", () => {
+    const filtered = Schema.String.check(Schema.makeFilter((text: string) => text.startsWith("id-")))
+    const identity = Flow.make({ input: Schema.String, output: Schema.String, body: Node.succeed })
+    const constrained = Flow.make({ input: filtered, output: filtered, body: Node.succeed })
+
+    expect(() => Pattern.slot({ input: Schema.String, output: filtered, default: identity })).toThrow(PatternError)
+    expect(() => Pattern.decorate(identity, () => constrained)).toThrow(PatternError)
+    expect(() => Pattern.bind(Pattern.slot({ input: Schema.String, output: Schema.NumberFromString }), identity))
+      .toThrow(PatternError)
+    expect(Pattern.bind(Pattern.slot({ input: filtered, output: filtered }), constrained)).toBe(constrained)
+  })
+
+  it("keeps equivalent checks represented in JSON Schema compatible", () => {
+    const text = () => Schema.String.check(Schema.isMinLength(3))
+    const flow = Flow.make({ input: text(), output: text(), body: Node.succeed })
+    expect(Pattern.bind(Pattern.slot({ input: text(), output: text() }), flow)).toBe(flow)
+    expect(() => Pattern.bind(Pattern.slot({ input: Schema.String, output: text() }), flow)).toThrow(PatternError)
+  })
+
+  it("binds separately constructed equivalent plain structs", () => {
+    const shape = () => Schema.Struct({ name: Schema.String, count: Schema.Number })
+    const flow = Flow.make({ input: shape(), output: shape(), body: Node.succeed })
+    expect(Pattern.bind(Pattern.slot({ input: shape(), output: shape() }), flow)).toBe(flow)
+  })
+
   it("derives decorator-chain names and clips capabilities at every layer", () => {
     const search = Flow.make({
       name: "search",

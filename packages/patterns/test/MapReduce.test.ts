@@ -32,6 +32,29 @@ describe("MapReduce", () => {
     expect(() => MapReduce.make({ map: step, reduce: step, concurrency: 0, onEmpty: "fail" })).toThrow(PatternError)
   })
 
+  it("applies each empty-input policy while planning", () => {
+    const plan = (onEmpty: MapReduce.OnEmpty) =>
+      Graph.build(MapReduce.make({ map: step, reduce: step, concurrency: 1, onEmpty }), { shards: [] })
+    expect(() => plan("fail")).toThrow(PatternError)
+    expect(Graph.nodes(plan("succeed")).filter((node) => node.kind === "FlowCall")).toHaveLength(0)
+    expect(Graph.nodes(plan("reduce")).filter((node) => node.kind === "FlowCall")).toHaveLength(1)
+  })
+
+  it.effect("invokes the empty reducer once per execution", () =>
+    Effect.gen(function*() {
+      let calls = 0
+      const task = MapReduce.run({ shards: [] }, {
+        concurrency: 1,
+        onEmpty: "reduce",
+        map: () => Effect.succeed(0),
+        reduce: () => Effect.succeed(++calls)
+      })
+
+      expect(calls).toBe(0)
+      expect(yield* task).toBe(1)
+      expect(yield* task).toBe(2)
+    }))
+
   it.effect("runs every batch and reduces mapped values in shard order", () =>
     Effect.gen(function*() {
       const result = yield* MapReduce.run({ shards: [1, 2, 3, 4, 5] }, {

@@ -32,6 +32,21 @@ describe("Escalation", () => {
     expect(() => Escalation.make({ rungs: [], accept: rung })).toThrow(PatternError)
   })
 
+  it.effect("reports exhaustion after trying every rung", () =>
+    Effect.gen(function*() {
+      const results: Array<string> = []
+      const failure = yield* Escalation.run("request", {
+        rungs: [() => Effect.succeed("first"), () => Effect.succeed("last")],
+        accept: (result) => {
+          results.push(result)
+          return Effect.succeed(false)
+        }
+      }).pipe(Effect.flip)
+
+      expect(results).toEqual(["first", "last"])
+      expect(failure).toMatchObject({ code: "exhausted" })
+    }))
+
   it.effect("stops operational escalation after acceptance", () =>
     Effect.gen(function*() {
       const attempted: Array<string> = []

@@ -127,7 +127,7 @@ export const make = (options: MakeOptions): Flow.Flow<typeof Schema.Unknown, typ
 
 /**
  * Executes a fixed-round debate and supplies the real accumulated transcript
- * to each participant and the judge.
+ * to each participant and the judge. Each round receives a stable snapshot.
  *
  * @category combinators
  * @since 0.1.0
@@ -146,11 +146,11 @@ export const run = <I, Proponent, Opponent, Judge, E, R, E2, R2, E3, R3>(
     )
   }
   return Effect.gen(function*() {
-    const transcript: Array<RuntimeTurn<Proponent, Opponent>> = []
+    let transcript: ReadonlyArray<RuntimeTurn<Proponent, Opponent>> = []
     for (let round = 1; round <= options.rounds; round++) {
       const proponent = yield* options.proponent({ input, transcript, round })
       const opponent = yield* options.opponent({ input, transcript, proponent, round })
-      transcript.push({ proponent, opponent })
+      transcript = [...transcript, { proponent, opponent }]
     }
     return yield* options.judge({ input, transcript })
   })

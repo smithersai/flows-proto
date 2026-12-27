@@ -76,7 +76,8 @@ export const withRetry = <const Attempts extends number>(
  * Retries typed Effect failures up to the declared total attempt count.
  *
  * Effect schedules never recover fiber interruption, so cancellation
- * propagates without consuming or elaborating another attempt.
+ * propagates without consuming or elaborating another attempt. Invalid
+ * attempt counts fail with PatternError before the effect runs.
  *
  * @category combinators
  * @since 0.1.0
@@ -85,12 +86,14 @@ export const withRetry = <const Attempts extends number>(
 export const retryEffect = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options: Options
-): Effect.Effect<A, E, R> => {
+): Effect.Effect<A, E | PatternError, R> => {
   if (!Number.isSafeInteger(options.attempts) || options.attempts < 1) {
-    throw new PatternError({
-      code: "invalid_decorator",
-      message: `Retry attempts must be a positive safe integer, received ${options.attempts}`
-    })
+    return Effect.fail(
+      new PatternError({
+        code: "invalid_decorator",
+        message: `Retry attempts must be a positive safe integer, received ${options.attempts}`
+      })
+    )
   }
   return options.attempts === 1
     ? effect

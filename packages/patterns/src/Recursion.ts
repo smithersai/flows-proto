@@ -62,6 +62,8 @@ const boundError = (message: string): never => {
  * A plain input is a leaf. A `{ input, children }` branch expands recursively:
  * fuel is shared by the whole tree, depth is decremented per level, and every
  * child list is checked against fan-out before any child is admitted.
+ * The branch structure must be literal at plan time. A leaf may carry a
+ * symbolic payload in its input field.
  *
  * @category constructors
  * @since 0.1.0
@@ -72,6 +74,12 @@ export const recurse = (options: RecurseOptions): Flow.Flow<typeof Schema.Unknow
     return boundError("Recursion bounds must be positive safe integers")
   }
   const parent = options.parent
+  if (
+    parent !== undefined &&
+    [parent.fuel, parent.depth, parent.fanout].some((bound) => !Number.isSafeInteger(bound) || bound < 0)
+  ) {
+    return boundError("Parent recursion bounds must be nonnegative safe integers")
+  }
   if (
     parent !== undefined && (
       options.fuel > parent.fuel ||
@@ -86,19 +94,22 @@ export const recurse = (options: RecurseOptions): Flow.Flow<typeof Schema.Unknow
     output: Schema.Unknown,
     flows: [options.child],
     body: Node.capture({ depth: options.depth, fanout: options.fanout, fuel: options.fuel }, (input) => {
-      if (typeof input === "function") {
-        return boundError("Recursion input must be a literal tree available while planning")
-      }
       const ledger = { remaining: options.fuel }
       const visit = (
         value: unknown,
         depth: number
       ): FlowNode<unknown, unknown> => {
+        if (typeof value === "function") {
+          return boundError("Recursion input must be a literal tree available while planning")
+        }
         if (ledger.remaining < 1) return boundError("Recursion fuel is exhausted")
         const branch: Branch = typeof value === "object" && value !== null && "input" in value
           ? value
           : { input: value }
         const children = branch.children ?? []
+        if (!Array.isArray(children)) {
+          return boundError("Recursion children must be a literal tree available while planning")
+        }
         if (children.length > options.fanout) {
           return boundError("Recursive child fan-out exceeds the envelope")
         }
