@@ -147,15 +147,15 @@ export function householdDailyCalorieTarget(profiles: readonly MemberCalorieTarg
   return profiles.reduce((sum, profile) => sum + profile.dailyCalorieTarget, 0);
 }
 
+function estimatedCalories(item: CalorieItem): number {
+  if (!Number.isFinite(item.estimatedCalories) || item.estimatedCalories < 0) {
+    throw new Error(`Invalid estimated calories for "${item.name}".`);
+  }
+  return item.estimatedCalories;
+}
+
 export function calculateMealCalories(items: readonly CalorieItem[]): number {
-  return Math.round(
-    items.reduce((sum, item) => {
-      if (!Number.isFinite(item.estimatedCalories) || item.estimatedCalories < 0) {
-        throw new Error(`Invalid estimated calories for "${item.name}".`);
-      }
-      return sum + item.estimatedCalories;
-    }, 0),
-  );
+  return Math.round(items.reduce((sum, item) => sum + estimatedCalories(item), 0));
 }
 
 export function calculatePlanCalories(days: readonly CalorieDay[]): DayCalorieAudit[] {
@@ -164,10 +164,11 @@ export function calculatePlanCalories(days: readonly CalorieDay[]): DayCalorieAu
     const meals = day.meals.map((meal) => {
       const calculatedCalories = calculateMealCalories(meal.items);
       const reportedCalories = Math.round(meal.totalCalories ?? calculatedCalories);
-      const memberCalories = (meal.memberCalories ?? []).map((allocation) => ({
-        name: allocation.name.trim(),
-        estimatedCalories: Math.round(allocation.estimatedCalories),
-      }));
+      const memberCalories = (meal.memberCalories ?? []).map((allocation) => {
+        const name = allocation.name.trim();
+        if (!name) throw new Error("Member calorie allocation needs a name.");
+        return { name, estimatedCalories: Math.round(estimatedCalories(allocation)) };
+      });
       const allocatedCalories = calculateMealCalories(memberCalories);
       for (const allocation of memberCalories) {
         const key = allocation.name.toLocaleLowerCase();

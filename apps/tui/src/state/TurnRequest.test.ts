@@ -35,6 +35,25 @@ describe("buildTurnRequest — composer submit produces a correct StartAgentTurn
     expect(built.status).toBe("oversized")
   })
 
+  test("the serialized UTF-8 limit accepts an exact fit and rejects one extra byte", () => {
+    const store = new TranscriptStore()
+    const draft = '🍎"'
+    const sample = buildTurnRequest("t2", store.entries(), draft)
+    expect(sample.status).toBe("ok")
+    if (sample.status !== "ok") return
+
+    const size = new TextEncoder().encode(JSON.stringify(sample.request)).byteLength
+    const exactDraft = draft + "x".repeat(MAX_TURN_REQUEST_BYTES - size)
+    const exact = buildTurnRequest("t2", store.entries(), exactDraft)
+    expect(exact.status).toBe("ok")
+    if (exact.status !== "ok") return
+    expect(turnRequestBytes(exact.request)).toBe(MAX_TURN_REQUEST_BYTES)
+    expect(buildTurnRequest("t2", store.entries(), exactDraft + "x")).toEqual({
+      status: "oversized",
+      bytes: MAX_TURN_REQUEST_BYTES + 1
+    })
+  })
+
   test("an in-flight assistant message is excluded from the request", () => {
     const store = new TranscriptStore()
     store.appendUserMessage("t1", "question")

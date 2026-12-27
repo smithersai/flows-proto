@@ -575,6 +575,15 @@ describe("criticalPath", () => {
     expect(criticalPath([timing("a", 4)], [dep("a", "a")])).toEqual(["a"])
   })
 
+  test("a back edge does not hide the remaining dependency of a cycle", () => {
+    const nodes = [timing("a", 4), timing("b", 5), timing("c", 6)]
+    const back = dep("b", "a")
+    const leaf = dep("b", "c")
+    for (const deps of [[back, leaf], [leaf, back]]) {
+      expect(criticalPath(nodes, [dep("a", "b"), ...deps])).toEqual(["c", "b", "a"])
+    }
+  })
+
   test("a cycle terminates, truncates at the back edge, and never repeats a label", () => {
     const two = criticalPath([timing("a", 10), timing("b", 5)], [dep("a", "b"), dep("b", "a")])
     expect(two).toEqual(["b", "a"])
