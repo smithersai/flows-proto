@@ -216,6 +216,29 @@ describe("composed migrations", () => {
       expect(message).toContain("already applied migration id 1001")
     }))
 
+  it.effect.each([
+    { id: 1, original: "alpha", requested: "gamma", key: "initial" },
+    { id: 0, original: "alpha_child", requested: "alpha", key: "initial" },
+    { id: 1, original: "alpha", requested: "alpha", key: "renamed" }
+  ])(
+    "rejects a recorded id reused by a different migration %j",
+    ({ id, original, requested, key }) =>
+      Effect.gen(function*() {
+        const set = (namespace: string, name: string): Migrations.MigrationSet => ({
+          namespace,
+          idOffset: 0,
+          migrations: { [`${id}_${name}`]: createTable("one_table") }
+        })
+        const error = yield* Effect.gen(function*() {
+          yield* Migrations.run([set(original, "initial")])
+          return yield* Effect.flip(Migrations.run([set(requested, key)]))
+        }).pipe(Effect.provide(TestDatabase.layer))
+        expect(error).toMatchObject({ kind: "BadState" })
+        expect(error.message).toContain(`${id}_${original}_initial`)
+        expect(error.message).toContain(`${id}_${requested}_${key}`)
+      })
+  )
+
   it.effect("accepts a set every id of which is already applied", () =>
     Effect.gen(function*() {
       const exit = yield* provided(Effect.flatMap(

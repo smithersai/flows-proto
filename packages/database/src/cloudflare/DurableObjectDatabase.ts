@@ -118,17 +118,8 @@ const executeFailure = (cause: unknown): SqlError => failure(cause, "Failed to e
 /** A blob arrives as `ArrayBuffer`; `node:sqlite` hands back `Uint8Array`. */
 const normalize = (value: SqlStorageValue): unknown => value instanceof ArrayBuffer ? new Uint8Array(value) : value
 
-/**
- * Rows are read positionally and rebuilt against `columnNames` rather than
- * taken from the object cursor, so a query selecting two columns of the same
- * name yields both rather than silently keeping the last.
- */
-function* rowIterator(
-  sql: SqlStorageLike,
-  statement: string,
-  params: ReadonlyArray<unknown>
-): Generator<Record<string, unknown>> {
-  const cursor = sql.exec(statement, ...params)
+/** Object rows keep the last value for a repeated label. Use `.values` for both. */
+function* rowIterator(cursor: SqlStorageCursorLike): Generator<Record<string, unknown>> {
   const columns = cursor.columnNames
   for (const values of cursor.raw()) {
     const row: Record<string, unknown> = {}
@@ -165,7 +156,7 @@ const makeConnection = (sql: SqlStorageLike): SqlConnection.Connection => {
     params: ReadonlyArray<unknown>
   ): Effect.Effect<Array<Record<string, unknown>>, SqlError> =>
     Effect.try({
-      try: () => Array.from(rowIterator(sql, statement, params)),
+      try: () => Array.from(rowIterator(sql.exec(statement, ...params))),
       catch: executeFailure
     })
 
@@ -178,9 +169,9 @@ const makeConnection = (sql: SqlStorageLike): SqlConnection.Connection => {
     Effect.try({
       try: () => {
         const cursor = sql.exec(statement, ...params)
-        const columns = cursor.columnNames
-        if (columns.length > 0) {
-          return Array.from(rowIterator(sql, statement, params))
+        if (cursor.columnNames.length > 0) {
+          // A RETURNING clause can belong to a write. Consume its original cursor.
+          return Array.from(rowIterator(cursor))
         }
         // Drain the cursor so the statement has finished before `changes()`.
         valuesOf(cursor)
@@ -208,7 +199,22 @@ const makeConnection = (sql: SqlStorageLike): SqlConnection.Connection => {
     executeValues: runValues,
     executeValuesUnprepared: runValues,
     executeStream: (statement, params, transformRows) =>
-      Stream.suspend(() => Stream.fromIteratorSucceed(rowIterator(sql, statement, params), 128)).pipe(
+      Stream.suspend(() => {
+        // Finish the current chunk before reporting a cursor failure. Opening
+        // the cursor inside the generator also keeps execution lazy.
+        let error: SqlError | undefined
+        function* rows() {
+          try {
+            yield* rowIterator(sql.exec(statement, ...params))
+          } catch (cause) {
+            error = executeFailure(cause)
+          }
+        }
+        return Stream.concat(
+          Stream.fromIteratorSucceed(rows(), 128),
+          Stream.suspend(() => error === undefined ? Stream.empty : Stream.fail(error))
+        )
+      }).pipe(
         transformRows ? Stream.mapArray((chunk) => transformRows(chunk) as any) : (self) => self
       )
   }
@@ -261,7 +267,7 @@ const withStorageTransaction = <A, E, R>(
 ): Effect.Effect<A, E | SqlError, R> =>
   Effect.callback<A, E | SqlError, R>((resume) => {
     let interrupted = false
-    const settled: Promise<void> = storage.transaction((transaction) =>
+    const settled: Promise<Exit.Exit<void, SqlError>> = storage.transaction((transaction) =>
       new Promise<void>((resolve) => {
         if (interrupted) {
           transaction.rollback()
@@ -272,17 +278,25 @@ const withStorageTransaction = <A, E, R>(
           (exit) => {
             if (Exit.isFailure(exit)) {
               transaction.rollback()
+              resolve()
+              // Wait for rollback without masking the original body failure.
+              return Effect.asVoid(Effect.promise(() => settled))
             }
             resolve()
-            // Surface the write only once the platform has settled it.
-            return Effect.promise(() => settled)
+            // The callback has already resumed. Check the commit on this fiber.
+            return Effect.flatten(Effect.promise(() => settled))
           }
         ))
       })
-    ).catch((cause) => resume(Effect.fail(failure(cause, "Failed transaction", "transaction"))))
+    ).then(() => Exit.void, (cause) => {
+      const rejected = Exit.fail(failure(cause, "Failed transaction", "transaction"))
+      // Rejection before the closure runs still needs to resume the caller.
+      resume(rejected)
+      return rejected
+    })
     return Effect.suspend(() => {
       interrupted = true
-      return Effect.promise(() => settled)
+      return Effect.asVoid(Effect.promise(() => settled))
     })
   })
 

@@ -89,7 +89,7 @@ const migrationOrder = (left: Migrator.ResolvedMigration, right: Migrator.Resolv
 const fail = (message: string) => new Migrator.MigrationError({ kind: "BadState", message })
 
 /**
- * The migration ids the database has already recorded.
+ * The namespaced migration names the database recorded, keyed by id.
  *
  * {@link loader} runs inside the migrator's transaction, after it has ensured
  * the table exists, so this read is safe there. Called on its own against a
@@ -98,10 +98,12 @@ const fail = (message: string) => new Migrator.MigrationError({ kind: "BadState"
  *
  * @private
  */
-const appliedIds = Effect.gen(function*() {
+const appliedMigrations = Effect.gen(function*() {
   const sql = yield* SqlClient.SqlClient
-  const rows = yield* sql<{ readonly migration_id: number }>`SELECT migration_id FROM ${sql(table)}`.withoutTransform
-  return new Set(rows.map((row) => row.migration_id))
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`SELECT migration_id, name FROM ${
+    sql(table)
+  }`.withoutTransform
+  return new Map(rows.map((row) => [row.migration_id, row.name] as const))
 }).pipe(
   Effect.mapError((cause) =>
     new Migrator.MigrationError({ kind: "BadState", cause, message: `Could not read ${table}` })
@@ -158,11 +160,20 @@ const applyZero = (zero: ZeroMigration) =>
  */
 const rejectSkipped = (
   resolved: ReadonlyArray<Migrator.ResolvedMigration>,
-  applied: ReadonlySet<number>
+  applied: ReadonlyMap<number, string>
 ): Effect.Effect<ReadonlyArray<Migrator.ResolvedMigration>, Migrator.MigrationError> => {
-  const highWater = Math.max(0, ...applied)
+  const highWater = Math.max(0, ...applied.keys())
   for (const [id, name] of resolved) {
-    if (id <= highWater && !applied.has(id)) {
+    const recorded = applied.get(id)
+    // A namespace can contain underscores. A prefix check would let e.g.
+    // "alpha" claim a migration previously applied by "alpha_child".
+    if (recorded !== undefined && recorded !== name) {
+      return Effect.fail(fail(
+        `Migration ${id}_${name} conflicts with recorded migration ${id}_${recorded}. ` +
+          `Keep applied migration names stable and assign new migrations a fresh id.`
+      ))
+    }
+    if (id <= highWater && recorded === undefined) {
       return Effect.fail(fail(
         `Migration ${id}_${name} would be skipped: the database has already applied migration id ${highWater}, ` +
           `and the migrator only runs ids above the highest applied one. Compose every package's migration set ` +
@@ -188,11 +199,11 @@ const finish = (
   onZeroApplied: (entry: readonly [id: number, name: string]) => Effect.Effect<void>
 ) =>
   Effect.gen(function*() {
-    const applied = yield* appliedIds
+    const applied = yield* appliedMigrations
     if (applied.size === 0 && zero !== undefined) {
       yield* applyZero(zero)
       yield* onZeroApplied([0, zero.name])
-      applied.add(0)
+      applied.set(0, zero.name)
     }
     return yield* rejectSkipped(resolved, applied)
   })

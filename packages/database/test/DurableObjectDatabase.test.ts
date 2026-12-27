@@ -44,7 +44,7 @@ const withFake = <A, E>(
   )
 
 describe("DurableObjectDatabase", () => {
-  it.effect("normalizes a blob column to Uint8Array and keeps duplicate column labels apart", () =>
+  it.effect("normalizes a blob column to Uint8Array", () =>
     Effect.gen(function*() {
       const rows = yield* withFake((sql) =>
         Effect.gen(function*() {
@@ -71,6 +71,42 @@ describe("DurableObjectDatabase", () => {
       )
 
       expect(raw).toEqual([{ id: 7 }])
+    }))
+
+  it.effect("runs a row-returning write once through .raw", () =>
+    Effect.gen(function*() {
+      const result = yield* withFake((sql) =>
+        Effect.gen(function*() {
+          yield* sql`CREATE TABLE counters (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)`
+          yield* sql`INSERT INTO counters (id, n) VALUES (1, 0)`
+          const returned = yield* sql`UPDATE counters SET n = n + 1 WHERE id = 1 RETURNING n`.raw
+          const stored = yield* sql`SELECT n FROM counters`
+          return { returned, stored }
+        })
+      )
+
+      expect(result).toEqual({ returned: [{ n: 1 }], stored: [{ n: 1 }] })
+    }))
+
+  it.effect("keeps duplicate column labels apart in .values but not in object rows", () =>
+    Effect.gen(function*() {
+      const result = yield* withFake((sql) =>
+        Effect.all({
+          rows: sql`SELECT 1 AS a, 2 AS a`,
+          values: sql`SELECT 1 AS a, 2 AS a`.values
+        })
+      )
+
+      expect(result).toEqual({ rows: [{ a: 2 }], values: [[1, 2]] })
+    }))
+
+  it.effect("reports a rejected stream statement as a typed SqlError", () =>
+    Effect.gen(function*() {
+      const error = yield* withFake((sql) =>
+        Effect.flip(Stream.runCollect(sql.unsafe("SELECT * FROM missing_table").stream))
+      )
+
+      expect(SqlError.isSqlError(error)).toBe(true)
     }))
 
   it.effect("reports the affected-row count from changes(), not from rows written to indexes", () =>
@@ -246,12 +282,34 @@ describe("DurableObjectDatabase when the platform reports its own error code", (
     }))
 })
 
-describe("DurableObjectDatabase when the platform transaction fails", () => {
-  it.effect("surfaces a rejected transaction as a SqlError", () =>
+describe("DurableObjectDatabase when a cursor fails while streaming", () => {
+  it.effect("delivers the rows already read and then a SqlError", () =>
     Effect.gen(function*() {
-      // The platform rejects the transaction itself when a commit loses a
-      // race, long after the body has run. That arrives outside the body's
-      // exit, so it has to be classified on the way out.
+      const seen: Array<unknown> = []
+      const storage = stubStorage(rejectTransaction("unreached"), () => ({
+        columnNames: ["id"],
+        raw: function*() {
+          yield [1]
+          throw new Error("disk I/O error")
+        }
+      }))
+      const error = yield* Effect.scoped(Effect.gen(function*() {
+        const sql = yield* client({ storage })
+        return yield* Effect.flip(Stream.runForEach(
+          sql.unsafe("SELECT id FROM readings").stream,
+          (row) => Effect.sync(() => seen.push(row))
+        ))
+      }))
+
+      expect(seen).toEqual([{ id: 1 }])
+      expect(DurableWriter.fromSqlError(error).code).toBe("io")
+    }))
+})
+
+describe("DurableObjectDatabase when the platform transaction fails", () => {
+  it.effect("classifies a transaction rejected before its body runs", () =>
+    Effect.gen(function*() {
+      // A failure before entering the closure must still reach the caller.
       const error = yield* Effect.scoped(Effect.gen(function*() {
         const sql = yield* client({ storage: stubStorage(rejectTransaction("transaction aborted")) })
         return yield* Effect.flip(DurableWriter.make(sql).write(Effect.succeed("unreached")))
@@ -259,6 +317,77 @@ describe("DurableObjectDatabase when the platform transaction fails", () => {
 
       expect(error).toBeInstanceOf(DurableWriter.DatabaseError)
       expect((error as DurableWriter.DatabaseError).code).toBe("unknown")
+    }))
+
+  it.effect("reports an exhausted commit conflict as busy instead of returning the body value", () =>
+    Effect.gen(function*() {
+      const storage = stubStorage(async (closure) => {
+        await closure({ rollback: () => {} })
+        throw new Error("database is busy")
+      })
+      const sql = yield* client({ storage })
+      const writer = DurableWriter.make(sql, { maxAttempts: 1 })
+      const error = yield* Effect.flip(writer.write(Effect.succeed("uncommitted")))
+      expect(error).toMatchObject({ code: "busy" })
+    }))
+
+  it.effect("preserves the body failure if rollback also rejects", () =>
+    Effect.gen(function*() {
+      let rolledBack = false
+      const storage = stubStorage(async (closure) => {
+        await closure({ rollback: () => rolledBack = true })
+        throw new Error("rollback failed")
+      })
+      const sql = yield* client({ storage })
+      const cause = yield* Effect.flip(sql.withTransaction(Effect.fail("invalid input")))
+      expect(rolledBack).toBe(true)
+      expect(cause).toBe("invalid input")
+    }))
+
+  it.live("replays a write whose commit fails on a transient conflict", () =>
+    Effect.gen(function*() {
+      // The body has already succeeded when the commit rejects, so its result
+      // must not be returned as if the commit had landed.
+      let bodies = 0
+      let commits = 0
+      const storage = stubStorage(async (closure) => {
+        const result = await closure({ rollback: () => {} })
+        commits += 1
+        if (commits === 1) throw new Error("database is locked")
+        return result
+      })
+
+      const written = yield* Effect.scoped(Effect.gen(function*() {
+        const sql = yield* client({ storage })
+        return yield* DurableWriter.make(sql, { baseDelayMs: 1, maxDelayMs: 1 }).write(
+          Effect.sync(() => bodies += 1)
+        )
+      }))
+
+      expect(written).toBe(2)
+      expect(commits).toBe(2)
+    }))
+
+  it.effect("fails a write whose deferred foreign key is violated at commit", () =>
+    Effect.gen(function*() {
+      const result = yield* withFake((sql) =>
+        Effect.gen(function*() {
+          yield* sql`CREATE TABLE parents (id INTEGER PRIMARY KEY)`
+          yield* sql`CREATE TABLE children (
+            id INTEGER PRIMARY KEY,
+            parent_id INTEGER NOT NULL REFERENCES parents (id) DEFERRABLE INITIALLY DEFERRED
+          )`
+          const error = yield* Effect.flip(
+            DurableWriter.make(sql).write(sql`INSERT INTO children (id, parent_id) VALUES (1, 99)`)
+          )
+          const rows = yield* sql`SELECT id FROM children`
+          return { error, rows }
+        })
+      )
+
+      expect(result.error).toBeInstanceOf(DurableWriter.DatabaseError)
+      expect(result.error).toMatchObject({ code: "constraint" })
+      expect(result.rows).toEqual([])
     }))
 
   it.live("settles rollback before an interrupted writer releases its connection", () =>

@@ -30,9 +30,8 @@ export type SqlStorageValue = ArrayBuffer | string | number | null
 /**
  * The cursor `SqlStorage.exec` returns.
  *
- * Only the positional `raw()` iterator and `columnNames` are used. Reading
- * rows positionally and rebuilding each object against `columnNames` keeps
- * duplicate column labels from collapsing, which the object cursor would do.
+ * The positional `raw()` iterator keeps every value for `.values` queries.
+ * Object rows use `columnNames` as keys and keep the last value for each label.
  *
  * @category models
  * @since 0.1.0
