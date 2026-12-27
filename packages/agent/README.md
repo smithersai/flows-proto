@@ -187,6 +187,17 @@ every model-backed action in a composition shares — plus `SeatResolver` and
 `Agent`. A test swaps the whole model for a scripted one by providing a
 different `SeatResolver`.
 
+`corrections` defaults to one. Set it to zero to reject a malformed answer
+immediately. A negative or unsafe integer throws `AgentAction.InvalidCorrectionBudget`.
+For read-only answers, set `unmovedCap: 0` on the action or its host. An action
+setting takes precedence over the host default.
+
+Two calls to one action now use separate sessions, even with identical inputs.
+The interpreter supplies the stable graph address of each step. A direct
+single-step flow retains its existing keys. Finish in-flight multi-step runs
+with their original version before upgrading, since a changed address can
+cause a previously recorded call to execute again.
+
 ### Composing it
 
 Every layer a model-backed step needs, trimmed from
@@ -345,7 +356,7 @@ The root entry point exports these namespaces; each is also importable from `@sm
 | `FlowStore`                | `FlowStoreErrorCode`, `FlowStoreError`, `idPattern`, `validateId`, `SavedFlow`, `WriteResult`, `Service`, `FlowStore`, `makeMemory`, `makeFileSystem`, `makeNoop`, `layerMemory`, `layerFileSystem`, `layerNoop` | Writes a saved flow's files and lists the flows a host already holds.                   |
 | `WorkspaceSandbox`         | Every export of [`@smthrs/engine-store/WorkspaceSandbox`](../engine-store/README.md), including `Service`, `WorkspaceSandbox`, `make`, `layer`, `Host`, `makeHosted`, `makeMemory`, and `layerFileSystem`        | Re-exports the canonical workspace transaction contract, unchanged.                     |
 | `InMemoryWorkspaceSandbox` | `InitialFiles`, `HostFile`, `InMemoryWorkspaceSandbox`, `make`                                                                                                                                                   | Builds that contract's conformance sandbox over an in-memory host.                      |
-| `AgentAction`              | `Host`, `makeHost`, `layerHost`, `AgentFailure`, `PayloadSchemaOf`, `Options`, `AgentAction`, `make`                                                                                                             | Declares a model-backed step as an ordinary action and ships its implementation.        |
+| `AgentAction`              | `Host`, `makeHost`, `layerHost`, `AgentFailure`, `InvalidCorrectionBudget`, `PayloadSchemaOf`, `Options`, `AgentAction`, `make`                                                                                  | Declares a model-backed step as an ordinary action and ships its implementation.        |
 | `EventSink`                | `Service`, `EventSink`, `make`, `makeNoop`, `layer`, `layerNoop`                                                                                                                                                 | Hands a host each agent event while the step runs, instead of only after it decodes.    |
 
 `@smthrs/agent/package.json` is also exported. `internal/*` and nested `*/index` subpaths are not public.
