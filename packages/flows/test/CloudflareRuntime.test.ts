@@ -7,7 +7,7 @@
  * built over those stores, and `registerFlows` finishes before the composed
  * services are exposed. None of that is observable from a type, so this suite
  * drives the module the way an object does — one storage handle held for the
- * object's lifetime, two scopes over it, and the storage read back directly
+ * object's lifetime, three scopes over it, and the storage read back directly
  * rather than through a store.
  *
  * The storage is `@smthrs/database/test/DurableObjectStorageFake`, which runs
@@ -15,13 +15,10 @@
  * own suite runs the shared write contract against it and, behind an env var,
  * against real workerd; this suite is about the composition above the driver.
  *
- * The two scopes are the journey. Scope one migrates, registers, runs a flow
- * to completion, and parks a second flow on a durable deferred. Its closure is
- * the shutdown path — the module installs no handlers. Scope two is a fresh
- * incarnation of the *same object*: it registers the flow again, and the
- * registration sweep is what has to notice the completed deferred and drive
- * the parked run home. That is the property that matters on Workers, where an
- * object is evicted and reconstructed between requests.
+ * The first scope runs one flow and parks a second on a durable deferred.
+ * A second scope completes the deferred without registering the parked flow.
+ * Only the third scope registers it again, so a successful recovery depends
+ * on registration noticing work that completed during the previous scope.
  */
 import { afterAll, describe, expect, it } from "@effect/vitest"
 import * as DurableObjectStorageFake from "@smthrs/database/test/DurableObjectStorageFake"
@@ -153,6 +150,15 @@ const incarnation = (hostId: string) =>
     registerFlows
   ).pipe(Layer.provide(host))
 
+/** The completion arrives before this object has any registered flows. */
+const bystander = (hostId: string) =>
+  CloudflareRuntime.layer(
+    options(hostId),
+    StepBoundary.layerTest(),
+    memorySandbox,
+    Layer.empty
+  ).pipe(Layer.provide(host))
+
 /** Reads the object's SQLite back directly, not through a store. */
 const readBack = (query: string): Array<Array<unknown>> => Array.from(storage.sql.exec(query).raw())
 
@@ -210,9 +216,7 @@ describe("the Durable Object composition", () => {
     expect(readBack("SELECT COUNT(*) FROM flows_deferred_completions")).toEqual([[0]])
 
     // ----------------------------------------------------------------- scope 2
-    // The object was evicted and reconstructed. The same storage comes back,
-    // the flow is registered again, and the sweep that registration arms is
-    // what has to notice the completed deferred and finish the parked run.
+    // Persist the completion while there is no registered flow to wake.
     const second = await Effect.runPromise(
       Effect.gen(function*() {
         const engine = yield* FlowRuntime.FlowRuntime
@@ -223,8 +227,23 @@ describe("the Durable Object composition", () => {
           exit: Exit.succeed("approved")
         })
         const runs = yield* RunStore.RunStore
+        return yield* runs.get("cf-review")
+      }).pipe(Effect.provide(bystander("cf-b")), Effect.scoped)
+    )
+
+    expect(second.status).toBe("suspended")
+    expect(second.owner).toBeNull()
+    expect(dispatches.assess).toBe(1)
+    expect(readBack("SELECT status FROM flows_runs WHERE run_id = 'cf-review'")).toEqual([["suspended"]])
+    expect(readBack("SELECT COUNT(*) FROM flows_deferred_completions")).toEqual([[1]])
+
+    // ----------------------------------------------------------------- scope 3
+    // Only registration can discover the previously completed deferred.
+    const third = await Effect.runPromise(
+      Effect.gen(function*() {
+        const runs = yield* RunStore.RunStore
         let row = yield* runs.get("cf-review")
-        for (let attempt = 0; attempt < 200 && row.status === "suspended"; attempt++) {
+        for (let attempt = 0; attempt < 200 && (row.status === "suspended" || row.status === "running"); attempt++) {
           yield* Effect.sleep("25 millis")
           row = yield* runs.get("cf-review")
         }
@@ -233,13 +252,13 @@ describe("the Durable Object composition", () => {
           result: yield* Review.poll("cf-review"),
           row
         }
-      }).pipe(Effect.provide(incarnation("cf-b")), Effect.provide(hostCrypto), Effect.scoped)
+      }).pipe(Effect.provide(incarnation("cf-c")), Effect.provide(hostCrypto), Effect.scoped)
     )
 
-    expect(second.row.status).toBe("completed")
-    expect(completedValue(second.result)).toBe("rfc:approved")
+    expect(third.row.status).toBe("completed")
+    expect(completedValue(third.result)).toBe("rfc:approved")
     // The settled run from scope one is read back, not re-executed.
-    expect(second.replayed).toBe(42)
+    expect(third.replayed).toBe(42)
     expect(dispatches.tally).toBe(1)
     // The resumed body re-entered exactly once.
     expect(dispatches.assess).toBe(2)

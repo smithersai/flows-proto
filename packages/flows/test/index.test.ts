@@ -91,6 +91,16 @@ const expected = [
   ])
 ].sort()
 
+it("documents every public runtime subpath", () => {
+  const root = resolve(import.meta.dirname, "..")
+  const readme = readFileSync(join(root, "README.md"), "utf8")
+  const undocumented = readdirSync(join(root, "src"))
+    .filter((file) => file.endsWith("Runtime.ts"))
+    .map((file) => `@smthrs/flows/${file.slice(0, -3)}`)
+    .filter((name) => !readme.includes(name))
+  expect(undocumented).toEqual([])
+})
+
 describe("barrel", () => {
   it("derives a non-trivial universe from the barrel manifest", () => {
     // Guard the derivation itself: an empty or near-empty universe would make

@@ -56,15 +56,32 @@ The `@smthrs/platform-*` bundles are deliberately absent, for the same reason
 `effect`'s index does not re-export `@effect/platform-node`: a platform bundle
 is chosen by the program that runs, not by the library it depends on.
 
+## CommonJS and TypeScript
+
+The published package points both module formats to ESM declarations.
+In a CommonJS file checked with TypeScript's `node16` module mode, use
+`await import("@smthrs/flows")` inside an async function to avoid TS1479.
+The same applies to the runtime subpaths.
+
+## Choose a runtime
+
+Each runtime lives at its own import path. Both take an `owner.hostId`, an
+`isAlive` check for previous owners, and layers for `StepBoundary`,
+`WorkspaceSandbox` and flow registration.
+
+- [`@smthrs/flows/NodeRuntime`](src/NodeRuntime.ts) opens `node:sqlite` at
+  `filename`. Supply `Jj` and Effect's `FileSystem` and `Crypto`. The runtime
+  provides a workspace and a local artifact store beside the database.
+- [`@smthrs/flows/CloudflareRuntime`](src/CloudflareRuntime.ts) uses one
+  SQLite-backed Durable Object's `ctx.storage` as `storage`. Supply `Jj`
+  and Effect's `Crypto`. Provide `Workspace` and `ArtifactStore` if your
+  flows need them.
+
 ## The barrel is a browser entry point
 
 Run `pnpm run browser` at the workspace root to check that the barrel and
-its browser dependencies bundle. Import [`NodeRuntime`](src/NodeRuntime.ts)
-only in Node applications.
-
-Bundling is a weaker claim than running. The durable composition still needs a
-SQL client behind the `DurableWriter` contract, and the only ones shipped here
-are `node:sqlite`-backed, so a browser deployment must supply its own.
+its browser dependencies bundle. A browser application running the durable
+engine needs its own SQL client behind the `DurableWriter` contract.
 
 Platform implementations are never re-exported through the namespaces here
 either. Import `@smthrs/platform-node`, `@smthrs/platform-bun`,
