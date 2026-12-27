@@ -4,6 +4,7 @@ import test from "node:test"
 import {
   buildEnvironment,
   canonicalHost,
+  cargoHome,
   foreignHostError,
   remapFlags,
   reproductionFailure,
@@ -95,21 +96,34 @@ test("remapFlags replaces every machine-specific prefix with a fixed token", () 
   )
 })
 
-test("buildEnvironment authors RUSTFLAGS from the remap flags alone", () => {
-  const environment = buildEnvironment(
-    { PATH: "/usr/bin", RUSTFLAGS: "-C target-cpu=native" },
-    ["--remap-path-prefix=/a=/flows"]
-  )
-  assert.equal(environment.RUSTFLAGS, "--remap-path-prefix=/a=/flows")
+test("buildEnvironment keeps each remap intact when paths contain spaces", () => {
+  const flags = remapFlags({
+    cargoHome: "/home/test/.cargo home",
+    commitHash: "abc",
+    sysroot: "/opt/tool chains",
+    workspaceRoot: "/src/my flows"
+  })
+  const env = { PATH: "/usr/bin", RUSTFLAGS: "-C target-cpu=native" }
+  const environment = buildEnvironment(env, flags)
+  assert.equal("RUSTFLAGS" in environment, false)
+  assert.deepEqual(environment.CARGO_ENCODED_RUSTFLAGS.split("\x1f"), flags)
   assert.equal(environment.PATH, "/usr/bin")
+  assert.equal(env.RUSTFLAGS, "-C target-cpu=native")
 })
 
-test("buildEnvironment deletes an ambient CARGO_ENCODED_RUSTFLAGS", () => {
-  const environment = buildEnvironment(
-    { CARGO_ENCODED_RUSTFLAGS: "-Clto", PATH: "/usr/bin" },
-    ["--remap-path-prefix=/a=/flows"]
-  )
-  assert.equal("CARGO_ENCODED_RUSTFLAGS" in environment, false)
+test("buildEnvironment replaces ambient encoded flags without changing ordinary arguments", () => {
+  const flags = ["--remap-path-prefix=/a=/flows", "--remap-path-prefix=/b=/cargo"]
+  const environment = buildEnvironment({ CARGO_ENCODED_RUSTFLAGS: "-Clto" }, flags)
+  assert.deepEqual(environment.CARGO_ENCODED_RUSTFLAGS.split("\x1f"), flags.join(" ").split(" "))
+})
+
+test("cargoHome defaults for unset and empty values and resolves from the build root", () => {
+  const home = resolve("user")
+  const root = resolve("workspace")
+  assert.equal(cargoHome({}, home, root), join(home, ".cargo"))
+  assert.equal(cargoHome({ CARGO_HOME: "" }, home, root), join(home, ".cargo"))
+  assert.equal(cargoHome({ CARGO_HOME: "cargo dir" }, home, root), join(root, "cargo dir"))
+  assert.equal(cargoHome({ CARGO_HOME: home }, home, root), home)
 })
 
 test("reproductionFailure accepts byte-identical artifacts", () => {

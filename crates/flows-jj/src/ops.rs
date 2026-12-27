@@ -66,9 +66,9 @@ fn user_settings() -> Result<UserSettings, OpError> {
     Ok(UserSettings::from_config(config)?)
 }
 
-/// Snapshot options matching jj's defaults for a repo with no user config:
-/// track everything, no base ignores beyond in-tree `.gitignore` files, no
-/// file-size ceiling.
+/// This backend tracks every new file that in-tree `.gitignore` rules allow.
+/// It sets the size ceiling to `u64::MAX` independently of the jj CLI's
+/// configured limit for new files.
 fn snapshot_options() -> SnapshotOptions<'static> {
     SnapshotOptions {
         base_ignores: GitIgnoreFile::empty(),
