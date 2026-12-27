@@ -326,7 +326,8 @@ export const Browser = (options: {
  */
 export const ArtifactSource = Schema.Struct({
   from: Schema.NonEmptyString,
-  as: Schema.optional(Schema.NonEmptyString)
+  as: Schema.optional(Schema.NonEmptyString),
+  allowNoMatches: Schema.optional(Schema.Boolean)
 })
 
 /**
@@ -359,22 +360,23 @@ export type ArtifactUpload = typeof ArtifactUpload.Type
 /**
  * Declares that a job collects and uploads artifacts after its targets run.
  *
- * Collection is strict: every declared source must exist and copy successfully.
- * The upload action still ignores an empty collection for jobs that declare no
- * sources, while a misspelled or failed source never masquerades as success.
+ * Each source is required unless a glob explicitly allows zero matches.
+ * For globs, `as` names a directory and every match keeps its basename.
+ * For literal paths, `as` renames the file or directory as before.
  *
  * @category constructors
  * @since 0.1.0
  */
 export const Artifacts = (options: {
   readonly artifact: string
-  readonly sources: ReadonlyArray<{ readonly from: string; readonly as?: string | undefined }>
+  readonly sources: ReadonlyArray<ArtifactSource>
 }): ArtifactUpload =>
   ArtifactUpload.make({
     artifact: options.artifact,
     sources: options.sources.map((source) => ({
       from: validatePath(source.from, "artifact source"),
-      ...(source.as === undefined ? {} : { as: validatePath(source.as, "artifact destination") })
+      ...(source.as === undefined ? {} : { as: validatePath(source.as, "artifact destination") }),
+      ...(source.allowNoMatches === undefined ? {} : { allowNoMatches: source.allowNoMatches })
     }))
   })
 

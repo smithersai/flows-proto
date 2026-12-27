@@ -302,9 +302,16 @@ scalar, which GitHub still evaluates.
 
 The renderer has no way to emit a job or step `if:` at all, so every rendered
 step runs unconditionally and nobody has to adjudicate in review which
-conditions are load-bearing. Artifact collection is best-effort by construction
-instead: the copies tolerate an empty source and the upload declares
-`if-no-files-found: ignore`, which gives the same result on a green run.
+conditions are load-bearing.
+
+### Artifact sources
+
+A literal source must exist. A glob must match at least one path unless it
+declares `allowNoMatches: true`, for example `{ from: "/tmp/shot-*.png",
+allowNoMatches: true }` for failure screenshots. Copy errors still fail the job.
+For a literal source, `as` renames the copy. For a glob, `as` names a directory
+where each match keeps its basename. A glob that would overwrite an existing
+file fails collection. The upload ignores an empty collection.
 
 ### The workspace binary
 

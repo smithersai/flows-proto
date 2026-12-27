@@ -97,7 +97,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/apps-e2e-artifacts"
           for file in '/tmp/smithers-'*'.png'; do
-            if [ -e "$file" ]; then cp -R -- "$file" "$RUNNER_TEMP/apps-e2e-artifacts"; fi
+            if [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+            target="$RUNNER_TEMP/apps-e2e-artifacts"/"${file##*/}"
+            if [ -e "$target" ] || [ -L "$target" ]; then
+              echo "Duplicate artifact destination $target" >&2
+              exit 1
+            fi
+            cp -R -- "$file" "$target"
           done
           cp -R -- 'apps/reports' "$RUNNER_TEMP/apps-e2e-artifacts/reports"
       - name: Upload apps-e2e-artifacts

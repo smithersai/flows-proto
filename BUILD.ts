@@ -137,7 +137,10 @@ export const ci = Smithers.GithubCiGen({
         }),
         artifacts: Smithers.CiToolchain.Artifacts({
           artifact: "apps-e2e-artifacts",
-          sources: [{ from: "/tmp/smithers-*.png" }, { from: "apps/reports", as: "reports" }]
+          sources: [
+            { from: "/tmp/smithers-*.png", allowNoMatches: true },
+            { from: "apps/reports", as: "reports" }
+          ]
         })
       }),
       steps: [{ name: "UI end-to-end suites", verb: Smithers.Verb.Test, pattern: "//apps/ui" }]

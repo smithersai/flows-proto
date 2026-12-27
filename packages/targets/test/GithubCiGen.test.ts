@@ -7,7 +7,9 @@
  * to declare a command at all, which is the property the whole module exists
  * for.
  */
+import { spawnSync } from "node:child_process"
 import * as Fs from "node:fs/promises"
+import * as Os from "node:os"
 import * as NodePath from "node:path"
 import { describe, expect, it } from "vitest"
 import * as CiToolchain from "../src/CiToolchain.ts"
@@ -595,7 +597,7 @@ describe("render", () => {
           browser: CiToolchain.Browser({ executable: "/usr/bin/google-chrome", reason: "the runner image ships it" }),
           artifacts: CiToolchain.Artifacts({
             artifact: "e2e-artifacts",
-            sources: [{ from: "/tmp/shot-*.png" }, { from: "apps/reports", as: "reports" }]
+            sources: [{ from: "/tmp/shot-*.png", allowNoMatches: true }, { from: "apps/reports", as: "reports" }]
           })
         }),
         steps: [{ verb: Verb.Test, pattern: "//apps/ui" }]
@@ -605,8 +607,8 @@ describe("render", () => {
     expect(rendered).toContain("          /usr/bin/google-chrome --version\n")
     expect(rendered).toContain("          mkdir -p \"$RUNNER_TEMP/e2e-artifacts\"\n")
     expect(rendered).toContain(`          for file in '/tmp/shot-'*'.png'; do
-            if [ -e "$file" ]; then cp -R -- "$file" "$RUNNER_TEMP/e2e-artifacts"; fi
-          done`)
+            if [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi`)
+    expect(rendered).toContain("  cp -R -- \"$file\" \"$target\"")
     expect(rendered).toContain("          cp -R -- 'apps/reports' \"$RUNNER_TEMP/e2e-artifacts/reports\"\n")
     expect(rendered).not.toContain("2>/dev/null || true")
     expect(rendered).toContain("          if-no-files-found: ignore\n")
@@ -634,6 +636,39 @@ describe("render", () => {
         }]
       }))
     ).toThrow(/not usable as a generated diagnostic/)
+  })
+
+  it("requires glob matches by default and preserves every file under a named destination", async () => {
+    const root = await Fs.mkdtemp(NodePath.join(Os.tmpdir(), "ci-artifacts-"))
+    try {
+      const collect = (source: CiToolchain.ArtifactSource) => {
+        const [step] = artifactSteps(CiToolchain.Artifacts({ artifact: "out", sources: [source] }))
+        const result = spawnSync("bash", ["-ec", step!.run!], {
+          cwd: root,
+          env: { ...process.env, RUNNER_TEMP: "." },
+          encoding: "utf8"
+        })
+        if (result.error) throw result.error
+        return result.status
+      }
+      const reports = { from: "*.xml", as: "reports" }
+      expect(collect(reports)).toBe(1)
+      expect(collect({ from: "*.png", allowNoMatches: true })).toBe(0)
+      await Fs.writeFile(NodePath.join(root, "shot.png"), "image")
+      expect(collect({ from: "*.png", allowNoMatches: true })).toBe(0)
+      expect(await Fs.readFile(NodePath.join(root, "out/shot.png"), "utf8")).toBe("image")
+      expect(collect({ from: "missing.txt" })).toBe(1)
+      await Fs.writeFile(NodePath.join(root, "first result.xml"), "first")
+      await Fs.writeFile(NodePath.join(root, "second.xml"), "second")
+      expect(collect(reports)).toBe(0)
+      expect(await Fs.readFile(NodePath.join(root, "out/reports/first result.xml"), "utf8")).toBe("first")
+      expect(await Fs.readFile(NodePath.join(root, "out/reports/second.xml"), "utf8")).toBe("second")
+      await Fs.writeFile(NodePath.join(root, "first result.xml"), "changed")
+      expect(collect({ ...reports, allowNoMatches: true })).toBe(1)
+      expect(await Fs.readFile(NodePath.join(root, "out/reports/first result.xml"), "utf8")).toBe("first")
+    } finally {
+      await Fs.rm(root, { recursive: true, force: true })
+    }
   })
 
   it("validates artifact values again at the rendering boundary", () => {

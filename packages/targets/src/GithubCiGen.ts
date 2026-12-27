@@ -668,11 +668,9 @@ $env:PNPM_HOME >> $env:GITHUB_PATH`
 /**
  * The steps a job's declared artifact upload renders to.
  *
- * Collection is unconditional and best-effort, and the upload ignores an empty
- * collection, so a green run produces the same result an `if: failure()` would
- * without putting a step condition in the file. The generated workflow carries
- * no `if:` key at all, so nobody has to adjudicate in review which conditions
- * are load-bearing.
+ * Only explicitly optional globs may be empty. Keep copy errors visible
+ * even when a source is optional. The upload tolerates an empty directory
+ * when no files were requested or all optional globs were empty.
  *
  * @category rendering
  * @since 0.1.0
@@ -688,14 +686,22 @@ export const artifactSteps = (upload: CiToolchain.ArtifactUpload): ReadonlyArray
     const destination = source.as === undefined
       ? root
       : `"$RUNNER_TEMP/${artifact}/${CiToolchain.validatePath(source.as, "artifact destination")}"`
-    // A successful browser run may have no failure screenshots. Skip an
-    // unexpanded glob, but still propagate errors copying matched files.
-    if (source.from.includes("*")) {
-      return `for file in ${from}; do
-  if [ -e "$file" ]; then cp -R -- "$file" ${destination}; fi
-done`
-    }
-    return `cp -R -- ${from} ${destination}`
+    if (!source.from.includes("*")) return `cp -R -- ${from} ${destination}`
+
+    // Always copy a glob into a directory, even when there is only one match.
+    // A second file with the same basename must not replace the first.
+    return [
+      ...(source.as === undefined ? [] : [`mkdir -p ${destination}`]),
+      `for file in ${from}; do`,
+      ...(source.allowNoMatches === true ? ["  if [ ! -e \"$file\" ] && [ ! -L \"$file\" ]; then continue; fi"] : []),
+      `  target=${destination}/"\${file##*/}"`,
+      "  if [ -e \"$target\" ] || [ -L \"$target\" ]; then",
+      "    echo \"Duplicate artifact destination $target\" >&2",
+      "    exit 1",
+      "  fi",
+      "  cp -R -- \"$file\" \"$target\"",
+      "done"
+    ].join("\n")
   })
   return [
     { name: `Collect ${upload.artifact}`, run: [`mkdir -p ${root}`, ...copies].join("\n") },
