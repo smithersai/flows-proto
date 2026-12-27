@@ -72,5 +72,10 @@ const program = Effect.gen(function*() {
 per-run cursors. A non-contiguous journal sequence is valid; `SyncGapError`
 means the server skipped beyond the interval covered by the client's cursor.
 
+Send one cursor per run. If a request contains duplicates, the first cursor
+for that run determines where the read starts. For example, cursors at 2 and
+5 in that order start the read after 2. An empty page keeps the cursor at 2.
+A page with entries advances it to the last sequence returned for that run.
+
 See the [sync reference](../../docs/reference/sync.md) and
 [sync concepts](../../docs/concepts/sync.md).

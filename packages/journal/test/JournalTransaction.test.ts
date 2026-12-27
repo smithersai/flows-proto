@@ -139,12 +139,10 @@ describe("Journal.transact", () => {
       const run = runId("atomic-nested")
       const subscription = yield* journal.changes
 
+      const record = () => input(run, sourceId("driver"), "flows.engine.run-decision", { decision: "nested" })
+      const append = () => journal.transact(journal.emitDurableUnfenced(record()))
       const exit = yield* journal.transact(Effect.gen(function*() {
-        yield* journal.transact(
-          journal.emitDurableUnfenced(
-            input(run, sourceId("driver"), "flows.engine.run-decision", { decision: "nested" })
-          )
-        )
+        yield* append()
         return yield* Effect.fail(new Rejected("outer rejected after the inner append"))
       })).pipe(Effect.exit)
 
@@ -153,6 +151,15 @@ describe("Journal.transact", () => {
       expect(exit._tag).toBe("Failure")
       expect(yield* PubSub.remaining(subscription)).toBe(0)
       expect(yield* rowsOf(sql, run)).toHaveLength(0)
+
+      // The savepoint must not reserve the producer identity after rollback.
+      const retry = yield* journal.transact(append())
+      expect(retry._tag).toBe("Accepted")
+      expect((yield* rowsOf(sql, run)).map((row) => row.seq)).toEqual([retry.seq])
+      expect(yield* PubSub.remaining(subscription)).toBe(1)
+      const duplicate = yield* journal.transact(append())
+      expect(duplicate).toMatchObject({ _tag: "Duplicate", seq: retry.seq })
+      expect(yield* PubSub.remaining(subscription)).toBe(1)
     })))
 
   effect("reports a storage failure as a journal error", () =>

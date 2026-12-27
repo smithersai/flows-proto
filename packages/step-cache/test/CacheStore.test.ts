@@ -183,6 +183,24 @@ describe("CacheStore", () => {
       expect(Option.getOrThrow(result.recorded)).toEqual(entry)
     }))
 
+  it.effect("rolls back the recorded ledger when the head insert fails and accepts a retry", () =>
+    migrated(Effect.gen(function*() {
+      const sql = yield* Effect.service(SqlClient.SqlClient)
+      const store = yield* CacheStore
+      const provenance = { recordedBy: { runId: entry.recordedRunId, eventSeq: entry.recordedEventSeq } }
+      yield* sql`CREATE TRIGGER reject_step_cache_head BEFORE INSERT ON flows_step_cache
+        BEGIN SELECT RAISE(ABORT, 'head insert rejected'); END`
+
+      const failure = yield* Effect.flip(store.put(entry))
+      expect(failure).toBeInstanceOf(CacheStoreLive.CacheStoreError)
+      expect(yield* store.get(entry.keyDigest)).toEqual(Option.none())
+      expect(yield* store.get(entry.keyDigest, provenance)).toEqual(Option.none())
+
+      yield* sql`DROP TRIGGER reject_step_cache_head`
+      expect(yield* store.put(entry)).toEqual({ _tag: "Inserted" })
+      expect(Option.getOrThrow(yield* store.get(entry.keyDigest, provenance))).toEqual(entry)
+    })))
+
   it.effect("recognizes an identical re-put", () =>
     Effect.gen(function*() {
       const result = yield* migrated(Effect.gen(function*() {

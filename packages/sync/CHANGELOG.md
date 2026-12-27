@@ -1,5 +1,12 @@
 # @smthrs/sync
 
+## [Unreleased]
+
+### Fixed
+
+- Keep the first cursor for a run when a read request contains duplicates and
+  the page returns no entries for that run.
+
 ## [0.1.0] - 2026-08-05
 
 ### Added
