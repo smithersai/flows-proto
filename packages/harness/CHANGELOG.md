@@ -62,6 +62,8 @@
 
 ### Fixed
 
+- `ContextWindow.compactPrefix` keeps suffix messages when an earlier turn uses the same segment object.
+
 - `Cell.extract` preserves triple backticks surrounded by text in a cell. A wider opening fence also lets a cell quote a shorter fence on its own line.
 
 - Replaced `Sandbox.ts`'s one `v8 ignore start`/`stop` range with a directive per line, and brought `packages/flows`' coverage-ignore inventory back in step with the harness. The range form is forbidden outright — it hides an arbitrarily large region behind a single allowlist count — and it had held `@smthrs/flows`' conformance suite red since it landed. The inventory had also drifted: `CellTurn.ts` and `CellValidation.ts` were absent, `QuickJSSandbox.ts` read 3 against 5, and `Sandbox.ts` read 1 against 6. No line's coverage changes; `@smthrs/harness` stays at 100% in all four categories.

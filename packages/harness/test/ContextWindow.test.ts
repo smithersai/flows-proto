@@ -514,6 +514,19 @@ describe("ContextWindow", () => {
       expect(texts(ContextWindow.render(compacted))).toEqual(["summary", "second"])
     })
 
+    it("keeps a reused segment after the selected prefix", () => {
+      const shared = ContextWindow.makeSegment({
+        kind: "transcript",
+        zone: "tail",
+        content: [Request.Message.user("again")]
+      })
+      const value = ContextWindow.make({ modelId: "test-model", segments: [shared, shared, shared] })
+      const compacted = Result.getOrThrow(ContextWindow.compactPrefix(value, 2, Request.Message.user("summary")))
+      expect(compacted.segments[1]).toBe(shared)
+      expect(texts(ContextWindow.render(compacted))).toEqual(["summary", "again"])
+      expect(compacted.replaced).toBe(Result.getOrThrow(ContextWindow.prefixDigest(value, 2)))
+    })
+
     it("replaces the whole compactable set when the prefix covers it", () => {
       const compacted = Result.getOrThrow(ContextWindow.compactPrefix(base(), 2, Request.Message.user("all of it")))
       expect(compacted.segments.filter((segment) => segment.kind === "transcript")).toEqual([])

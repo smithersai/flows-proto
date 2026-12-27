@@ -443,12 +443,17 @@ export const compactPrefix = (
     if (replacedSegments.length === 0) return self
     const replaced = digest(replacedSegments.map((segment) => segment.digest))
     const compacted = makeSegment({ kind: "summary", zone: "tail", content: summaryMessages(summary) })
-    const first = self.segments.findIndex((segment) => replacedSegments.includes(segment))
-    const segments = [
-      ...self.segments.slice(0, first),
-      compacted,
-      ...self.segments.slice(first).filter((segment) => !replacedSegments.includes(segment))
-    ]
+    // Consume occurrences in order. The same segment can also appear in the suffix.
+    const segments: Array<Segment> = []
+    let next = 0
+    for (const segment of self.segments) {
+      if (segment === replacedSegments[next]) {
+        if (next === 0) segments.push(compacted)
+        next++
+      } else {
+        segments.push(segment)
+      }
+    }
     return construct({ modelId: self.modelId, segments, activeTools: self.activeTools, replaced })
   })
 
