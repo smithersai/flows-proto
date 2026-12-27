@@ -7,6 +7,7 @@
  */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
 import * as Runner from "./Runner.ts"
@@ -32,10 +33,11 @@ const capacity = (value: number | undefined): number =>
   value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 1_024
 
 /**
- * Provides a scoped non-blocking queue and a blocking batch runner.
+ * Provides a scoped bounded queue and a blocking batch runner.
  *
- * Scorer failures become inconclusive observations. Fiber interruption still
- * propagates, while score-store failures never fail the target or batch.
+ * Scorer failures become inconclusive observations. An interrupted queued
+ * job leaves the worker available for later submissions. Batch interruption
+ * still propagates, while store errors and defects leave the results intact.
  *
  * @category layers
  * @since 0.1.0
@@ -63,15 +65,18 @@ export const layer = (options: Options = {}): Layer.Layer<Runner.Runner, never, 
               : Effect.succeed(Runner.inconclusive(job, cause))
           ),
           Effect.flatMap((observation) =>
-            store.recordOnce(job.identity, observation).pipe(
-              Effect.catch(() => Effect.succeed(false)),
+            Effect.suspend(() => store.recordOnce(job.identity, observation)).pipe(
+              Effect.catchCause((cause) => Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(false)),
               Effect.as(observation)
             )
           )
         )
       const worker = Effect.forever(
         Queue.take(queue).pipe(
-          Effect.flatMap(execute),
+          // Await the child's exit without propagating its interruption to the
+          // worker. Closing the scope still interrupts both.
+          Effect.flatMap((job) => Effect.forkChild(execute(job))),
+          Effect.flatMap(Fiber.await),
           Effect.asVoid
         )
       )

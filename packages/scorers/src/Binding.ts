@@ -17,8 +17,8 @@ import type { Scorer } from "./Scorer.ts"
  * @category models
  * @since 0.1.0
  */
-export interface Binding {
-  readonly scorer: Scorer
+export interface Binding<E = never> {
+  readonly scorer: Scorer<E>
   readonly appliesTo: Flow.Any
   readonly groundTruth?: unknown
   readonly context?: unknown
@@ -31,6 +31,6 @@ export interface Binding {
  * @category constructors
  * @since 0.1.0
  */
-export const make = (
-  options: Omit<Binding, "sampling"> & { readonly sampling?: Sampling | undefined }
-): Binding => ({ ...options, sampling: options.sampling ?? "all" })
+export const make = <E = never>(
+  options: Omit<Binding<E>, "sampling"> & { readonly sampling?: Sampling | undefined }
+): Binding<E> => ({ ...options, sampling: options.sampling ?? "all" })
