@@ -40,6 +40,24 @@ describe("Regression", () => {
     }
   })
 
+  it("compares only baseline records from the run's suite", async () => {
+    const multiSuite = {
+      version: 1 as const,
+      records: [...baseline.records, { ...baseline.records[0]!, suite: "other", case: "elsewhere" }]
+    }
+    const result = await Effect.runPromise(Regression.compare(multiSuite, run("old", 0.9)))
+    expect(result.regressions).toEqual([])
+    expect(result.nondeterminism).toEqual([])
+    expect(result.missing).toEqual([])
+  })
+
+  it("reports missing baseline evidence when only another suite matches", async () => {
+    const result = await Effect.runPromise(
+      Regression.compare(baseline, { ...run("old", 0.9), suite: "other" })
+    )
+    expect(result.missing).toEqual([{ side: "baseline", case: "c", scorer: "x", stepKey: "old" }])
+  })
+
   it("retains missing observations", async () => {
     const result = await Effect.runPromise(
       Regression.compare(baseline, { runId: "run", suite: "s", cases: [], observations: [] })
