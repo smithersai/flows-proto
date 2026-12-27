@@ -35,6 +35,20 @@ instrumented program. Supply the collector's base URL. The exporter appends
 - The root entry exports `Otlp`, `Otel`, `Logger`, `JournalLogger`, `Metric`
   and `Resource`. Use `Otel.layerOtel` with existing OpenTelemetry providers.
 
+Both host layers require a nonempty `serviceName` and reject an empty
+`serviceVersion`. Omit the version if it is unknown.
+
+## Forward logs to the journal
+
+Provide `JournalLogger.layerJournalForwarding({ runId })` with an open Journal.
+It queues up to 256 records by default and drops new records on overflow.
+The journal assigns source sequence numbers across logger restarts. A log
+with an Effect failure includes its formatted `cause` in the version 1 payload.
+
+Closing the logger stops admission and allows three seconds for pending
+records to reach `emitLossy`. Delivery remains best effort. Keep the journal
+open until the logger closes and flush it before reading committed records.
+
 ## Check a local change
 
 Use Node 22.19 or later and the pnpm version pinned in the workspace root.

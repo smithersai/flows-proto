@@ -24,6 +24,16 @@ driver is platform-specific, so they live under explicit subpaths.
 | `@smthrs/database/test/TestDatabase`                | **Node only.** `layer` provides the production Node client and the writer over a fresh `:memory:` database.                                                                                                                                                                                            |
 | `@smthrs/database/test/DurableObjectStorageFake`    | **Node only.** `make()` returns an in-process fake of `ctx.storage` over `node:sqlite`, so Durable Object code is testable without workerd.                                                                                                                                                            |
 
+The root also exports `Migrations` for composing package migration sets and
+`DatabaseMetrics` for the write retry counter. Keep the name and namespace of
+each applied migration stable. Reusing its ID with a different recorded name
+fails with `BadState`. Give new migrations IDs above the highest applied ID.
+
+Use `DurableWriter.affectedRows` on a write's `.raw` result when it has no
+result columns. On Durable Objects, `RETURNING` produces rows from that same
+execution. Use `.values` to keep both values in a query with duplicate column
+labels, or give them distinct aliases for object rows.
+
 Any Effect `SqlClient` works underneath `DurableWriter.layer()`, so a browser or
 Postgres client gets the same normalized errors and write retry — see
 [browser support](../../docs/architecture/browser-support.md).

@@ -22,6 +22,7 @@
     "@effect/platform-node": "4.0.0-rc.108",
     "@smthrs/database": "workspace:*",
     "@smthrs/engine-store": "workspace:*",
+    "@types/node": "25.9.5",
     "effect": "4.0.0-rc.108",
     "esbuild": "0.28.1",
     "eslint-plugin-jsdoc": "64.1.0",
@@ -30,6 +31,7 @@
     "react-dom": "^19.2.8",
     "@smthrs/build-cli": "0.1.0",
     "@smthrs/targets": "0.1.0",
+    "typescript": "6.0.3",
     "vite": "^8.2.1",
     "vocs": "^2.8.5",
     "waku": "^1.0.0-beta.9"

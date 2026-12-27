@@ -247,7 +247,7 @@ export const main = async (args) => {
   if (destination === "--help") {
     console.log(
       [
-        "usage: node scripts/pack-release.mjs <output-directory>",
+        "usage: node scripts/pack-release.mjs <output-directory> [--build]",
         "       node scripts/pack-release.mjs --list    workspace directories, in publication order",
         "       node scripts/pack-release.mjs --names   package names, in publication order"
       ].join("\n")
@@ -264,7 +264,19 @@ export const main = async (args) => {
     return
   }
   if (destination === undefined) {
-    throw new Error("usage: node scripts/pack-release.mjs <output-directory> (or --list or --names)")
+    throw new Error("usage: node scripts/pack-release.mjs <output-directory> [--build] (or --list or --names)")
+  }
+  // Workspace typechecks emit ESM declarations, but the smoke test also
+  // imports CommonJS. Build only the publication set, using its own scripts.
+  // Release jobs already build these artifacts before invoking the packer.
+  if (args.includes("--build")) {
+    await run("pnpm", [
+      "--recursive",
+      "--workspace-concurrency=2",
+      ...workspaces.flatMap((name) => ["--filter", `./packages/${name}`]),
+      "run",
+      "build"
+    ], { stdio: "inherit" })
   }
   const outputDirectory = resolve(repoRoot, destination)
   await mkdir(outputDirectory, { recursive: true })

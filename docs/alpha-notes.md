@@ -86,9 +86,17 @@ fixed or written down here.
 
 ### Surviving pins
 
-| Package    | Test                                                                                | Form                                      |
-| ---------- | ----------------------------------------------------------------------------------- | ----------------------------------------- |
-| `database` | `dies with the original lock defect after the fixed open-retry budget is exhausted` | `it.live.runIf(FLOWS_SLOW_TESTS === "1")` |
+| Package      | Test                                                                                | Form                                              |
+| ------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `create-app` | `layerTevm against a mainnet fork`                                                  | `describe.skip` when `TEVM_FORK_RPC_URL` is unset |
+| `database`   | `dies with the original lock defect after the fixed open-retry budget is exhausted` | `it.live.runIf(FLOWS_SLOW_TESTS === "1")`         |
+
+**`create-app` — Aomi mainnet fork.** The generated app needs a live Ethereum
+mainnet endpoint to open a fork. The offline tests cannot detect a broken fork
+or an incorrect chain ID. To run the live suite, set `TEVM_FORK_RPC_URL` to
+a mainnet JSON-RPC endpoint and run `pnpm test test/tevm.test.ts` in the
+generated Aomi app. Set `TEVM_FORK_BLOCK` to replay a particular block on an
+archive endpoint.
 
 **`database` — open-retry exhaustion.** The contract this test encodes is
 correct and the test passes: run under `FLOWS_SLOW_TESTS=1` on 2026-08-16 it

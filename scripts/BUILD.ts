@@ -98,7 +98,7 @@ export const disasterRecovery = Smithers.NodeTest({
 export const testPinRegister = Smithers.NodeTest({
   runtime,
   runner: Smithers.testRunner([Smithers.file("//scripts/check-test-pins.test.mjs")]),
-  srcs: [sources],
+  srcs: [sources, Smithers.file("//docs/alpha-notes.md")],
   deps: []
 })
 
@@ -135,7 +135,7 @@ export const browserContract = Smithers.NodeTest({
 export const releasePack = Smithers.NodeBinary({
   runtime,
   entry: Smithers.file("//scripts/pack-release.mjs"),
-  args: [packDirectory],
+  args: [packDirectory, "--build"],
   srcs: [sources],
   deps: []
 })

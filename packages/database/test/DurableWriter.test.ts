@@ -171,6 +171,19 @@ describe("DurableWriter", () => {
     expect(WriteRetry.isRetryableWriteError(unknownSqlError({ code: "42P01" }))).toBe(false)
   })
 
+  it.each([
+    new Error("database is locked"),
+    new Error("Database is BUSY"),
+    { code: "SQLITE_LOCKED_SHAREDCACHE" },
+    { code: "SQLITE_BUSY_SNAPSHOT" }
+  ])("classifies direct and nested SQLite contention as busy (%o)", (failure) => {
+    for (const cause of [failure, { cause: failure }]) {
+      const error = unknownSqlError(cause)
+      expect(WriteRetry.isRetryableWriteError(error)).toBe(true)
+      expect(DurableWriter.fromSqlError(error).code).toBe("busy")
+    }
+  })
+
   it("normalizes transient Postgres failures into the busy code", () => {
     expect(DurableWriter.fromSqlError(unknownSqlError({ code: "40001" }))).toMatchObject({ code: "busy" })
     expect(DurableWriter.fromSqlError(unknownSqlError({ code: "40P01" }))).toMatchObject({ code: "busy" })

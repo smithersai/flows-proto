@@ -56,7 +56,8 @@ test("a pin counts as documented only when Surviving pins pairs its package and 
   const notes = readFileSync(notesPath, "utf8")
   assert.deepEqual(undocumentedPins(notes, packages), [])
 
-  const wrongPackage = notes.replace("| `database` | `dies with the original lock defect", "| `other` | `dies with the original lock defect")
+  const wrongPackage = notes.replace(/^\|\s*`database`(?=\s*\|\s*`dies with the original lock defect)/m, "| `other`")
+  assert.notEqual(wrongPackage, notes)
   assert.equal(undocumentedPins(wrongPackage, packages).length, 1)
 
   const unexplained = undocumentedPins("# Alpha notes\n\nNothing here.\n", packages)
