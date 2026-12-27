@@ -117,6 +117,19 @@ describe("CallLedger.remember", () => {
     expect(ledger[0]?.digest).toBe("oldString does not occur")
   })
 
+  it("counts UTF-8 bytes in the digest and the full canonical result", () => {
+    const [entry] = CallLedger.remember([], [settlement("read", {}, { content: "é🌱" })])
+    expect(entry).toMatchObject({
+      digest: "content=6b",
+      bytes: new TextEncoder().encode(JSON.stringify({ content: "é🌱" })).byteLength
+    })
+  })
+
+  it("counts the canonical failure payload in UTF-8", () => {
+    const [entry] = CallLedger.remember([], [settlement("edit", {}, null, "échec")])
+    expect(entry?.bytes).toBe(new TextEncoder().encode(JSON.stringify({ failed: "échec" })).byteLength)
+  })
+
   it("records a failure the flow said nothing about", () => {
     const ledger = CallLedger.remember([], [{ flow: "edit", input: { path: "a/b.py" }, ok: false, value: null }])
     expect(ledger[0]?.digest).toBe("failed")

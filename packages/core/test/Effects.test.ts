@@ -33,6 +33,18 @@ describe("Effects", () => {
     expect(Effects.narrow(envelope, step)).toEqual({ ok: true })
   })
 
+  it("keeps recursive globs within the named directory", () => {
+    const envelope = declaration({ reads: ["src/**"] })
+    const step = declaration({ reads: ["src/file", "src-secret/file"] })
+    expect(Effects.covers("src/**", "src/file")).toBe(true)
+    expect(Effects.covers("src/**", "src-secret/file")).toBe(false)
+    expect(Effects.narrow(envelope, step)).toEqual({
+      ok: false,
+      code: "effect_outside_envelope",
+      paths: ["src-secret/file"]
+    })
+  })
+
   it("reports paths outside the envelope", () => {
     const envelope = declaration({ reads: ["src/**"], writes: ["out/*"] })
     const step = declaration({ reads: ["secret.txt"], writes: ["dist/index.js"] })

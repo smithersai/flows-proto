@@ -1,6 +1,7 @@
 import { Flow } from "@smthrs/flow"
 import { Node } from "@smthrs/plan"
 import * as Schema from "effect/Schema"
+import { FastCheck } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import { FlowEngine } from "../src/index.ts"
 
@@ -22,6 +23,18 @@ describe("FlowEngine.Lineage", () => {
 })
 
 describe("FlowEngine.Lineage nesting", () => {
+  it("composes arbitrary path prefixes and suffixes, including empty ones", () => {
+    const path = FastCheck.array(FastCheck.constantFrom("agent", "root", "step-3", "branch"), { maxLength: 12 })
+    FastCheck.assert(
+      FastCheck.property(path, path, (prefix, suffix) => {
+        const parent = FlowEngine.Lineage.make("run-1", prefix)
+        const staged = suffix.reduce((id, segment) => `${id}/${segment}`, parent)
+        expect(FlowEngine.Lineage.make("run-1", [...prefix, ...suffix])).toBe(staged)
+      }),
+      { numRuns: 200, seed: 20261227 }
+    )
+  })
+
   it("extends the parent's lineage id by exactly one segment at every depth", () => {
     const path = ["agent", "step-3", "agent", "root"]
     path.forEach((segment, depth) => {

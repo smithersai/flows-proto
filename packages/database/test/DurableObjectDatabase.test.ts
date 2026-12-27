@@ -13,7 +13,7 @@
  * is the only way to reach them without workerd.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
 import * as SqlClient from "effect/unstable/sql/SqlClient"
 import * as SqlError from "effect/unstable/sql/SqlError"
 import * as DurableObjectDatabase from "../src/cloudflare/DurableObjectDatabase.ts"
@@ -259,6 +259,29 @@ describe("DurableObjectDatabase when the platform transaction fails", () => {
 
       expect(error).toBeInstanceOf(DurableWriter.DatabaseError)
       expect((error as DurableWriter.DatabaseError).code).toBe("unknown")
+    }))
+
+  it.live("settles rollback before an interrupted writer releases its connection", () =>
+    Effect.gen(function*() {
+      const entered = yield* Deferred.make<void>()
+      const events: Array<string> = []
+      const storage = stubStorage(async (closure) => {
+        const result = await closure({ rollback: () => events.push("rollback") })
+        events.push("settled")
+        return result
+      })
+
+      yield* Effect.scoped(Effect.gen(function*() {
+        const writer = DurableWriter.make(yield* client({ storage }))
+        const fiber = yield* writer.write(
+          Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)
+        ).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(entered)
+        yield* Fiber.interrupt(fiber)
+        expect(events).toEqual(["rollback", "settled"])
+        yield* writer.write(Effect.sync(() => events.push("second write")))
+      }))
+      expect(events).toEqual(["rollback", "settled", "second write", "settled"])
     }))
 
   it.live("rolls back without running the body when the write is interrupted before the transaction opens", () =>

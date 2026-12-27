@@ -63,6 +63,33 @@ const raw = (idempotencyKey = "key"): Channels.RawInbound => ({
 })
 
 describe("Channels", () => {
+  it("applies a burst of duplicate deliveries once and returns replay receipts", async () => {
+    const calls: Array<string> = []
+    const receipts = await run(
+      Effect.gen(function*() {
+        const channels = yield* Channels.Channels
+        yield* channels.register({
+          name: "events",
+          schema: Schema.Unknown,
+          verify: () => Effect.yieldNow,
+          decode: () => Effect.succeed(null),
+          map: () => Effect.succeed({ _tag: "Start", flowId: "flow", input: {} }),
+          project: () => ({ cursor: "1", operation: "post", message: {} })
+        })
+        return yield* Effect.all(
+          Array.from({ length: 8 }, () => channels.ingest({ channel: "events", raw: raw("delivery") })),
+          { concurrency: "unbounded" }
+        )
+      }),
+      calls
+    )
+    expect(calls).toEqual(["plan", "run"])
+    expect(receipts.filter((receipt) => receipt._tag === "Accepted")).toEqual([accepted])
+    expect(receipts.filter((receipt) => receipt._tag === "AlreadyApplied")).toEqual(
+      Array.from({ length: 7 }, () => ({ _tag: "AlreadyApplied", receiptId: "delivery" }))
+    )
+  })
+
   it("verifies before decoding or calling Control", async () => {
     const calls: Array<string> = []
     const channel: Channels.Channel = {

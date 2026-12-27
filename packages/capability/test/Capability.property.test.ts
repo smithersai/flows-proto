@@ -332,7 +332,11 @@ describe("Capability properties", () => {
   })
 
   it("proven subsumption is transitive across action families and recursive resource prefixes", () => {
-    const segment = FastCheck.string({ unit: FastCheck.constantFrom("a", "b", "Z", "0", "_"), minLength: 1, maxLength: 8 })
+    const segment = FastCheck.string({
+      unit: FastCheck.constantFrom("a", "b", "Z", "0", "_"),
+      minLength: 1,
+      maxLength: 8
+    })
     FastCheck.assert(
       FastCheck.property(segment, segment, segment, (root, child, leaf) => {
         const broad = pattern("*", `${root}/**`)

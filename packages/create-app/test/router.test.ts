@@ -37,6 +37,19 @@ const layers = {
 }
 
 describe("discover", () => {
+  it("emits the same nested routes regardless of file creation order", () => {
+    const paths = ["zeta", "build/plan", "alpha", "build/check"]
+    const tree = (ids: ReadonlyArray<string>) =>
+      appTree({
+        ...layers,
+        ...Object.fromEntries(ids.map((id) => [`flows/${id}/flow.ts`, "export const Flow = {}\n"]))
+      })
+    const forward = discover({ root: tree(paths), dirs })
+    const reverse = discover({ root: tree([...paths].reverse()), dirs })
+    expect(forward.flows.map((flow) => flow.id)).toEqual(["alpha", "build/check", "build/plan", "zeta"])
+    expect(render(forward)).toBe(render(reverse))
+  })
+
   it("names pages, panes, and flows by location", () => {
     const root = appTree({
       ...layers,
