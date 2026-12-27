@@ -268,6 +268,29 @@ export const satisfies = (
 }
 
 /** @private */
+const verifyVersion = (name: Name, requirement: string, measured: string): Effect.Effect<string, RuntimeError> => {
+  const outcome = satisfies(requirement, measured)
+  if (outcome === "unsupported_requirement") {
+    return Effect.fail(
+      new RuntimeError({
+        code: "unsupported_requirement",
+        message: `the declared ${name} version ${
+          JSON.stringify(requirement)
+        } is not an exact version or a single comparator, and ${JSON.stringify(measured)} cannot be checked against it`
+      })
+    )
+  }
+  return outcome
+    ? Effect.succeed(measured)
+    : Effect.fail(
+      new RuntimeError({
+        code: "unsatisfied",
+        message: `this host runs ${name} ${measured}, and the workspace declares ${requirement}`
+      })
+    )
+}
+
+/** @private */
 const probeFailed = (label: string, cause: unknown): RuntimeError =>
   new RuntimeError({
     code: "probe_failed",
@@ -370,29 +393,7 @@ export const make = (
       requirement: options.requirement,
       platform: options.platform,
       version,
-      verify: Effect.flatMap(version, (measured) => {
-        const outcome = satisfies(options.requirement, measured)
-        if (outcome === "unsupported_requirement") {
-          return Effect.fail(
-            new RuntimeError({
-              code: "unsupported_requirement",
-              message: `the declared ${name} version ${
-                JSON.stringify(options.requirement)
-              } is not an exact version or a single comparator, and ${
-                JSON.stringify(measured)
-              } cannot be checked against it`
-            })
-          )
-        }
-        return outcome
-          ? Effect.succeed(measured)
-          : Effect.fail(
-            new RuntimeError({
-              code: "unsatisfied",
-              message: `this host runs ${name} ${measured}, and the workspace declares ${options.requirement}`
-            })
-          )
-      })
+      verify: Effect.flatMap(version, (measured) => verifyVersion(name, options.requirement, measured))
     }
   })
 
@@ -421,9 +422,9 @@ export const layerBun = (
 /**
  * Builds a runtime that reports a fixed version and never spawns anything.
  *
- * Tests and browser compositions use it. `verify` applies the same comparison
- * the measuring implementation does, so a test can assert the refusal path
- * without a host interpreter.
+ * Tests and browser compositions use it. `verify` uses the same comparison
+ * and error codes as the measuring implementation. Unsupported syntax yields
+ * `unsupported_requirement`, while a version mismatch yields `unsatisfied`.
  *
  * @category constructors
  * @since 0.1.0
@@ -440,14 +441,7 @@ export const makeNoop = (
     requirement: options.requirement,
     platform: options.platform,
     version,
-    verify: satisfies(options.requirement, options.version) === true
-      ? version
-      : Effect.fail(
-        new RuntimeError({
-          code: "unsatisfied",
-          message: `this host runs ${name} ${options.version}, and the workspace declares ${options.requirement}`
-        })
-      )
+    verify: verifyVersion(name, options.requirement, options.version)
   }
 }
 

@@ -111,6 +111,16 @@ describe("Runtime.makeNoop", () => {
     )
   })
 
+  it("distinguishes unsupported syntax from a version mismatch", async () => {
+    for (const requirement of ["^24.0.0", "~24.9", ">=22 <25", "latest", ""]) {
+      const service = Runtime.makeNoop("node", { requirement, version: "24.9.0", platform })
+      const error = await Effect.runPromise(Effect.flip(service.verify))
+      expect(error.code).toBe("unsupported_requirement")
+    }
+    const older = Runtime.makeNoop("node", { requirement: ">=25", version: "24.9.0", platform })
+    expect((await Effect.runPromise(Effect.flip(older.verify))).code).toBe("unsatisfied")
+  })
+
   it("provides itself as a layer", async () => {
     const layer = Runtime.layerNoop("bun", { requirement: "1.3.0", version: "1.3.0", platform })
     const name = await Effect.runPromise(
