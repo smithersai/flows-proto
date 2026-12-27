@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
+import * as ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 /**
@@ -63,18 +64,26 @@ describe("vitest coverage isolation conformance", () => {
       const manifest = JSON.parse(readFileSync(join(packagesDir, name, "package.json"), "utf8")) as {
         readonly exports?: Record<string, string>
         readonly publishConfig?: {
-          readonly exports?: Record<string, string | Record<string, string>>
+          readonly exports?: Record<string, unknown>
         }
       }
       expect(manifest.exports?.["."]).toBe("./src/index.ts")
       expect(manifest.exports?.["./*"]).toBe("./src/*.ts")
       for (const subpath of [".", "./*"] as const) {
         const target = manifest.publishConfig?.exports?.[subpath]
-        expect(target).toEqual({
-          types: subpath === "." ? "./dist/esm/index.d.ts" : "./dist/esm/*.d.ts",
-          import: subpath === "." ? "./dist/esm/index.js" : "./dist/esm/*.js",
-          require: subpath === "." ? "./dist/cjs/index.js" : "./dist/cjs/*.js"
-        })
+        const stem = subpath === "." ? "index" : "*"
+        const esm = `./dist/esm/${stem}`
+        const cjs = `./dist/cjs/${stem}`
+        // Capability emits separate declarations for each module format.
+        // Pin both paths exactly, including the types condition in each.
+        if (name === "capability") {
+          expect(target).toEqual({
+            import: { types: `${esm}.d.ts`, default: `${esm}.js` },
+            require: { types: `${cjs}.d.ts`, default: `${cjs}.js` }
+          })
+        } else {
+          expect(target).toEqual({ types: `${esm}.d.ts`, import: `${esm}.js`, require: `${cjs}.js` })
+        }
       }
     }
   )
@@ -128,19 +137,49 @@ describe("vitest coverage isolation conformance", () => {
     "targets"
   ])
 
+  // Parse the literal without importing or executing a sibling's config.
+  // Nested thresholds and template substitutions both contain braces.
+  const coverageBlock = (source: string) => {
+    const file = ts.createSourceFile("vitest.config.ts", source, ts.ScriptTarget.Latest)
+    const blocks: Array<ts.ObjectLiteralExpression> = []
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isPropertyAssignment(node) && node.name.getText(file) === "coverage" &&
+        ts.isObjectLiteralExpression(node.initializer)
+      ) {
+        blocks.push(node.initializer)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+    expect(blocks).toHaveLength(1)
+    return blocks[0]!.getText(file)
+  }
+
   const assertCoverageDenominator = (source: string) => {
-    expect(source).toMatch(/coverage:\s*\{[^]*?enabled:\s*true/)
-    expect(source).toMatch(/include:\s*\[\s*"src\/\*\*(?:\/\*\.ts)?"\s*\]/)
-    expect(source).toMatch(/provider:\s*"v8"/)
-    // A test-runner `test.exclude` is legitimate (for example fixture source
-    // that is not a test). Only exclusions inside the coverage block shrink
-    // the production denominator.
-    expect(source).not.toMatch(/coverage:\s*\{[^]*?\bexclude\s*:/)
+    const coverage = coverageBlock(source)
+    expect(coverage).toMatch(/enabled:\s*true/)
+    expect(coverage).toMatch(/include:\s*\[\s*"src\/\*\*(?:\/\*\.ts)?"\s*\]/)
+    expect(coverage).toMatch(/provider:\s*"v8"/)
+    // Runner-level exclusions can follow this object. Keep checking the
+    // whole coverage block, including nested object literals and quoted keys.
+    expect(coverage).not.toMatch(/\bexclude["']?\s*:/)
     expect(source).not.toMatch(/\bautoUpdate\s*:/)
     expect(source).not.toMatch(/\ball\s*:/)
     expect(source).not.toMatch(/\bextension\s*:/)
     expect(source).not.toMatch(/\bignoreClassMethods\s*:/)
+    return coverage
   }
+
+  it("allows test.exclude after coverage and rejects coverage.exclude", () => {
+    const base = "enabled: true, provider: \"v8\", include: [\"src/**\"], thresholds: { lines: 100 }"
+    const exclude = "exclude: [\"test/fixtures/**\"]"
+    assertCoverageDenominator(`defineConfig({ test: { coverage: { ${base} }, ${exclude} } })`)
+    for (const disallowed of [exclude, `...{ ${exclude} }`, "\"exclude\": [\"src/**\"]"]) {
+      expect(() => assertCoverageDenominator(`defineConfig({ test: { coverage: { ${base}, ${disallowed} } } })`))
+        .toThrow()
+    }
+  })
 
   it("pins the coverage-gate deferral set to packages that really exist", () => {
     // Guard the deferral the way every other exclusion here is guarded: a
@@ -162,8 +201,8 @@ describe("vitest coverage isolation conformance", () => {
   it.each(configs.filter((config) => coverageFloorDeferred.has(config.name)))(
     "$name enforces an honest measured coverage floor over all of src/**",
     ({ source }) => {
-      assertCoverageDenominator(source)
-      const thresholds = source.match(/thresholds:\s*\{([^{}]*)\}/)
+      const coverage = assertCoverageDenominator(source)
+      const thresholds = coverage.match(/thresholds:\s*\{([^{}]*)\}/)
       expect(thresholds).not.toBeNull()
       const pinned = thresholds?.[1] ?? ""
       const values = [...pinned.matchAll(/\b(branches|functions|lines|statements):\s*(\d+)/g)]
@@ -183,7 +222,7 @@ describe("vitest coverage isolation conformance", () => {
       // is pinned cross-package: a sibling that drops `enabled: true`,
       // lowers a threshold, or narrows `include` must fail HERE, not go
       // silently un-enforced with its own suite green.
-      assertCoverageDenominator(source)
+      const coverage = assertCoverageDenominator(source)
       // Both shipped shapes cover every production module: `src/**` and the
       // equivalent `src/**/*.ts`.
       // The thresholds object must be FLAT (issue #147): `[^{}]*` refuses a
@@ -192,7 +231,7 @@ describe("vitest coverage isolation conformance", () => {
       // matching files from the global 100% check. The earlier `[^}]*`
       // capture stopped at the nested object's first `}` yet still contained
       // all four pinned categories, so such an override slipped the gate.
-      const thresholds = source.match(/thresholds:\s*\{([^{}]*)\}/)
+      const thresholds = coverage.match(/thresholds:\s*\{([^{}]*)\}/)
       expect(thresholds).not.toBeNull()
       // The capture group always exists when the match does; `?? ""` only
       // satisfies `noUncheckedIndexedAccess`, and an empty body would fail
