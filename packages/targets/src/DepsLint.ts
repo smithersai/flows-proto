@@ -130,11 +130,10 @@ export const DepsLint = Target.make("DepsLint", {
       cwd: ".",
       argv: Runtime.evaluate(attrs.runtime, writeProgram, [configPath, config])
     }).pipe(
-      Node.andThen((written) =>
+      Node.andThen(
         Target.runTool({
           cwd: attrs.cwd,
-          argv: PackageManager.exec(attrs.packageManager, ["knip", "--dependencies", "--config", fromCwd]),
-          after: written
+          argv: PackageManager.exec(attrs.packageManager, ["knip", "--dependencies", "--config", fromCwd])
         })
       )
     )
