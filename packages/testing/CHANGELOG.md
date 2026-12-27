@@ -17,6 +17,7 @@
 ### Fixed
 
 - Isolate replay by occurrence, record synchronous failures and register late idempotency keys.
+- Keep live execution waiters together on resume and allow retries after submission failures.
 - Skip occupied execution IDs and respect interrupts after suspension.
 - Match unordered recordings by model and compare error details and non-JSON values.
 - Grade repeated cases separately and retain judge faults even without thresholds.
