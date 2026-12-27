@@ -247,6 +247,11 @@ export const into: {
                 if (instance.suspended) {
                   parentInstance.suspended = true
                 }
+                // A recorded interruption belongs to the parent execution.
+                // Only await sets this flag, so a cancelled fiber stays cancelled.
+                if (instance.interrupted) {
+                  parentInstance.interrupted = true
+                }
                 return
               } else if (interrupts.length > 0) {
                 exit = Exit.failCause(Cause.fromReasons(reasons))
@@ -266,7 +271,8 @@ export const into: {
 
 /**
  * Runs effects as a durable race, returning a previously persisted result when
- * present or completing a named deferred with the first result.
+ * present or completing a named deferred with the first success. If every
+ * branch fails, the deferred records the terminal failure.
  *
  * @category racing
  * @since 4.0.0

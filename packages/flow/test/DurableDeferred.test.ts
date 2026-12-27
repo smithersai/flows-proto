@@ -253,6 +253,32 @@ describe("DurableDeferred", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  effect("into propagates a recorded interruption without completing its target", () => {
+    const host = Flow.make("DurableDeferred/into-interrupt", { payload: {}, body: () => Node.succeed(undefined) })
+    const target = DurableDeferred.make("DurableDeferred/Target", { success: Schema.String, error: Schema.String })
+    const instance = makeInstance(host, "into-interrupt")
+    return Effect.gen(function*() {
+      const runtime = yield* FlowRuntime.FlowRuntime
+      yield* runtime.deferredDone(Gate, {
+        flowName: host._tag,
+        executionId: instance.executionId,
+        deferredName: Gate.name,
+        exit: Exit.failCause(Cause.interrupt(1))
+      })
+      const result = yield* Flow.intoResult(DurableDeferred.into(DurableDeferred.await(Gate), target))
+      expect(instance.interrupted).toBe(true)
+      expect(instance.suspended).toBe(false)
+      expect(result._tag).toBe("Complete")
+      if (result._tag === "Complete") {
+        expect(Exit.isFailure(result.exit) && Cause.hasInterruptsOnly(result.exit.cause)).toBe(true)
+      }
+      expect(Option.isNone(yield* runtime.deferredResult(target))).toBe(true)
+    }).pipe(
+      Effect.provideService(FlowRuntime.FlowInstance, instance),
+      Effect.provide(layerWired(Layer.empty))
+    )
+  })
+
   effect("into drops interrupt reasons from a mixed cause and records the failure", () => {
     const Mixed = DurableDeferred.make("DurableDeferred/Mixed", {
       success: Schema.Number,
@@ -473,7 +499,7 @@ describe("DurableDeferred", () => {
     }).pipe(Effect.provide(layer))
   })
 
-  effect("raceAll returns the first result and replays it from the persisted exit", () => {
+  effect("raceAll skips an early failure and replays the first success", () => {
     let attempts = 0
     const Step = Action.make("DurableDeferred/raceAll/step", {
       payload: { id: Schema.String },
@@ -492,7 +518,9 @@ describe("DurableDeferred", () => {
       success: Schema.String,
       error: Schema.String,
       effects: [
-        Effect.sync(() => {
+        Effect.fail("early"),
+        Effect.gen(function*() {
+          yield* Effect.yieldNow
           attempts++
           return "fast"
         }),

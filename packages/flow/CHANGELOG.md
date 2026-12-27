@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserved a recorded interruption through `DurableDeferred.into` so the parent flow can finish.
+- Honored numeric and bigint zero thresholds for durable sleeps.
+- Rejected `NaN` sleep durations and deadlines before recording a timer wait.
+- Fixed payload inference in the internal action registration.
+- Documented first-success race behavior and the additional root exports.
+
 ### Breaking Changes
 
 - `Flow.make` now requires `body`. A flow with nothing to plan is a category

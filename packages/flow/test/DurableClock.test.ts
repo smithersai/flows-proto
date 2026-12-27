@@ -131,6 +131,34 @@ describe("DurableClock", () => {
     }).pipe(Effect.provide(layer))
   })
 
+  for (
+    const [label, threshold] of [
+      ["number", 0],
+      ["bigint", 0n],
+      ["duration", Duration.zero]
+    ] as const
+  ) {
+    effect(`an explicit zero threshold (${label}) parks a short sleep`, () => {
+      const host = Flow.make("DurableClock/short", { payload: {}, body: () => Node.succeed(undefined) })
+      return Effect.gen(function*() {
+        const runtime = yield* FlowRuntime.FlowRuntime
+        yield* runtime.register(host, () =>
+          DurableClock.sleep({
+            name: "short",
+            duration: "30 seconds",
+            inMemoryThreshold: threshold
+          }))
+        const id = yield* host.execute({}, { executionId: label, discard: true })
+        yield* TestClock.adjust("1 second")
+        const pending = yield* host.poll(id)
+        expect(Option.isSome(pending) && pending.value._tag).toBe("Suspended")
+        yield* TestClock.adjust("29 seconds")
+        const done = yield* pollComplete(host.poll(id))
+        expect(Option.isSome(done) && done.value._tag === "Complete" && Exit.isSuccess(done.value.exit)).toBe(true)
+      }).pipe(Effect.scoped, Effect.provide(layerMemory))
+    })
+  }
+
   effect("sleeps above the threshold suspend the flow until the durable clock fires", () => {
     const Step = Action.make("DurableClock/durable/step", {
       payload: { id: Schema.String },

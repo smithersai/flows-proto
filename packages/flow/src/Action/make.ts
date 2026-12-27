@@ -174,7 +174,7 @@ const makeDeclared = <
         success: successSchema,
         error: errorSchema,
         annotations,
-        body: (payload) => Node.actionCall<Success["Type"], Error["Type"]>(self, tag, payload)
+        body: (payload: PayloadSchema["Type"]) => Node.actionCall<Success["Type"], Error["Type"]>(self, tag, payload)
       }) as unknown as Flow.Flow<Tag, PayloadSchema, Success, Error>
       const action = (payload: PayloadSchema["Type"]) =>
         makeInline({

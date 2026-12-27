@@ -68,7 +68,7 @@ export const sleep: (
     readonly duration: Duration.Input
     /**
      * If the duration is less than or equal to this threshold, the clock will
-     * be executed in memory.
+     * be executed in memory. Set this to zero to schedule every positive sleep.
      *
      * @default 60 seconds
      */
@@ -90,7 +90,7 @@ export const sleep: (
       return
     }
 
-    const inMemoryThreshold = options.inMemoryThreshold
+    const inMemoryThreshold = options.inMemoryThreshold !== undefined
       ? Duration.fromInputUnsafe(options.inMemoryThreshold)
       : defaultInMemoryThreshold
 
