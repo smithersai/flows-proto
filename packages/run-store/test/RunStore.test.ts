@@ -366,6 +366,37 @@ describe("RunStore", () => {
       expect(result.row.status).toBe("running")
     }))
 
+  it.effect("a changed running snapshot needs a refresh before more evidence", () =>
+    migrated(Effect.gen(function*() {
+      const store = yield* RunStore
+      const row = yield* activateNew(store, "changed", ownerA)
+      const live = snapshot(row)
+      const late = Duration.toMillis(heartbeatStaleAfter) + 1
+      for (
+        const different of [
+          { ...live, heartbeatAtMs: 1 },
+          { ...live, owner: { ...ownerA, nonce: "other" } },
+          { ...live, owner: { ...ownerA, hostId: "other" } },
+          { ...live, owner: { ...ownerA, pid: 2 } }
+        ]
+      ) {
+        expect(yield* store.claimAndOwn(row.runId, different, ownerB, late)).toEqual({ _tag: "SnapshotChanged" })
+      }
+      expect(yield* store.get(row.runId)).toEqual(row)
+    })))
+
+  for (const status of ["suspended", "completed"] as const) {
+    it.effect("a changed running snapshot reports a transition to " + status, () =>
+      migrated(Effect.gen(function*() {
+        const store = yield* RunStore
+        const row = yield* activateNew(store, "ended", ownerA)
+        const late = Duration.toMillis(heartbeatStaleAfter) + 1
+        yield* store.transitionOwned(row.runId, ownerA, status)
+        expect(yield* store.claimAndOwn(row.runId, snapshot(row), ownerB, late)).toEqual({ _tag: "SnapshotChanged" })
+        expect(yield* store.get(row.runId)).toMatchObject({ status, owner: null })
+      })))
+  }
+
   it.effect("refuses claim-and-own when the expected snapshot has changed", () =>
     Effect.gen(function*() {
       const result = yield* migrated(Effect.gen(function*() {

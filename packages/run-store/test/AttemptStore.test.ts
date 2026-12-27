@@ -52,6 +52,23 @@ const createRun = (runId = "run-1") =>
   })
 
 describe("AttemptStore", () => {
+  it.effect("late heartbeats preserve the latest pulse and its checkpoint together", () =>
+    migrated(Effect.gen(function*() {
+      yield* createRun()
+      const store = yield* AttemptStore
+      const id = { runId: "run-1", stepKeyDigest: "step", attempt: 0 }
+      yield* store.put({ ...id, state: "running", startedAtMs: 1, meta: {} }, owner)
+      const read = () => Effect.map(store.get(id), Option.getOrThrow)
+      yield* store.heartbeat("run-1", "step", 0, owner, 200, { cursor: 2 })
+      expect(yield* store.heartbeat("run-1", "step", 0, owner, 100, { cursor: 1 })).toEqual({ _tag: "Updated" })
+      expect(yield* read()).toMatchObject({ heartbeatAtMs: 200, checkpoint: { cursor: 2 } })
+      yield* store.heartbeat("run-1", "step", 0, owner, 200, null)
+      expect(yield* read()).toMatchObject({ heartbeatAtMs: 200, checkpoint: null })
+      yield* store.heartbeat("run-1", "step", 0, owner, 300)
+      yield* store.heartbeat("run-1", "step", 0, owner, 150)
+      expect(yield* read()).toMatchObject({ heartbeatAtMs: 300, checkpoint: null })
+    })))
+
   it.effect("round-trips an attempt and its opaque metadata", () =>
     Effect.gen(function*() {
       const result = yield* migrated(Effect.gen(function*() {
