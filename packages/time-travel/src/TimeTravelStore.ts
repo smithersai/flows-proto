@@ -267,7 +267,8 @@ export interface Service {
   /**
    * Branches a new run off `parentRunId` at a frame, copying the journal
    * prefix and the attempts that existed there, and recording the `fork`
-   * lineage edge. The parent is untouched and keeps running.
+   * lineage edge. The parent is untouched. A live parent or ancestor
+   * prevents the fork with a `live_parent` error.
    */
   readonly createFork: (parentRunId: string, frame: Frame) => Effect.Effect<Fork, TimeTravelError>
   /**

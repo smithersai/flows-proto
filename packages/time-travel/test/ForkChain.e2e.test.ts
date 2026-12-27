@@ -37,11 +37,13 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
             INSERT INTO flows_runs (run_id, status, created_at_ms, state_json)
             VALUES ('fork-root', 'suspended', 0, ${runState("ForkChain")})
           `
+                const attempt = { stepKeyDigest: "sealed-digest", attempt: 0 }
                 for (
                   const [seq, eventType, payload] of [
                     [0, "flows.engine.run-decision", { state: { version: 1, flowName: "ForkChain", payload: {} } }],
                     [1, "flows.engine.snapshot-identified", { snapshotId: anchor.changeId }],
-                    [2, "flows.engine.attempt-started", { stepKeyDigest: "sealed-digest", attempt: 0 }]
+                    [2, "flows.engine.attempt-started", { ...attempt, tier: "sealed" }],
+                    [3, "flows.engine.attempt-finished", { ...attempt, state: "succeeded" }]
                   ] as const
                 ) {
                   yield* sql`
@@ -50,7 +52,7 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
               VALUES ('fork-root', ${seq}, ${`root-${seq}`}, 'fork-chain', ${seq}, 0,
                       ${eventType}, ${JSON.stringify(payload)},
                       ${
-                    JSON.stringify({ lineageId: "fork-root/root", ...(seq === 2 ? { cacheKey: "sealed-digest" } : {}) })
+                    JSON.stringify({ lineageId: "fork-root/root", ...(seq === 3 ? { cacheKey: "sealed-digest" } : {}) })
                   })
             `
                 }
@@ -67,7 +69,7 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
                   meta: { identity: "fork-chain" },
                   createdAtMs: 0,
                   recordedRunId: "fork-root",
-                  recordedEventSeq: 2
+                  recordedEventSeq: 3
                 })
                 const parentRows = yield* sql<{ readonly event_id: string }>`
             SELECT event_id FROM flows_journal_events WHERE run_id = 'fork-root' ORDER BY seq
@@ -75,14 +77,14 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
                 const timeTravel = yield* TimeTravel
                 const child = yield* timeTravel.fork({
                   runId: "fork-root",
-                  frame: { lineageId: "fork-root/root", seq: 2 }
+                  frame: { lineageId: "fork-root/root", seq: 3 }
                 }, { workspaceRoot })
                 const cached = yield* cache.get("sealed-digest")
                 return { cached: Option.getOrThrow(cached), child, parentRows }
               })
             )
 
-            const childWorkspace = join(workspaceRoot, "flows-fork-fork-root-2")
+            const childWorkspace = join(workspaceRoot, "flows-fork-fork-root-3")
             expect(existsSync(childWorkspace)).toBe(true)
             expect(first.cached.result).toEqual({ value: "cached" })
 
@@ -92,7 +94,7 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
                 const timeTravel = yield* TimeTravel
                 const grandchild = yield* timeTravel.fork({
                   runId: first.child.runId,
-                  frame: { lineageId: "fork-root/root", seq: 3 }
+                  frame: { lineageId: "fork-root/root", seq: 4 }
                 }, { workspaceRoot })
                 const sql = yield* Effect.service(SqlClient.SqlClient)
                 const cache = yield* CacheStore.CacheStore
@@ -122,7 +124,7 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
               })
             )
 
-            const grandchildSlug = `flows-fork-${first.child.runId}-3`.replace(/[^A-Za-z0-9._-]/g, "-")
+            const grandchildSlug = `flows-fork-${first.child.runId}-4`.replace(/[^A-Za-z0-9._-]/g, "-")
             const grandchildWorkspace = join(workspaceRoot, grandchildSlug)
             expect(existsSync(grandchildWorkspace)).toBe(true)
             expect(grandchildWorkspace).not.toBe(childWorkspace)
@@ -136,8 +138,8 @@ describe.skipIf(!jjInstalled)("real public fork chain", () => {
             ])
             expect(second.cached).toEqual(first.cached)
             expect(second.edges).toEqual([
-              { parent_run_id: "fork-root", parent_seq: 2, child_run_id: first.child.runId },
-              { parent_run_id: first.child.runId, parent_seq: 3, child_run_id: second.grandchild.runId }
+              { parent_run_id: "fork-root", parent_seq: 3, child_run_id: first.child.runId },
+              { parent_run_id: first.child.runId, parent_seq: 4, child_run_id: second.grandchild.runId }
             ])
           }))
       }),

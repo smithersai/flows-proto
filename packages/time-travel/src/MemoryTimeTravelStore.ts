@@ -311,6 +311,10 @@ export const make = (options: Options = {}): TimeTravelStore.Service & { readonl
               descendants.attachedRunIds.has(record.runId)
             )
           )
+          snapshots = snapshots.filter((snapshot) =>
+            !(snapshot.runId === runId && snapshot.frame.seq > frame.seq) &&
+            !descendants.attachedRunIds.has(snapshot.runId)
+          )
           const attachedChildren = new Set(descendants.attached.map((edge) => edge.childRunId))
           edges = edges.filter((edge) => !attachedChildren.has(edge.childRunId))
           receipts.push(...newReceipts)

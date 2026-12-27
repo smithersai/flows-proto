@@ -24,6 +24,18 @@ also available from matching `@smthrs/time-travel/*` subpaths.
 | `SqlTimeTravelStore`    | Database-backed `migrate`, `make`, and `layer`.                                                                                                                                                                                                                                                      |
 | `EffectBoundary`        | The producer side: `EffectTier`, `EffectStatus`, `EffectRecord`, and `Description`; `eventType`; `guard`, `fromEntry`, and `fromEntries`.                                                                                                                                                            |
 
+The root also exports `CompensationHandlers` for registering effect handlers
+and `Migrations` for installing the complete engine and time-travel schema.
+On an empty SQLite database, run `Migrations.run` before building
+`SqlTimeTravelStore.layer`. The store creates its own tables and requires
+the engine's journal table for its lineage index.
+
+Forks require a settled parent and settled ancestors. A fork only inherits
+attempt results with a matching finish in the copied journal. Rewinding a
+fork leaves the original run's children in place. If a SQL rewind would
+overwrite an archived sequence, the write fails and preserves both the
+previous archive and the live history.
+
 `Replay`, `Fork`, `Rewind`, `Retry`, `Recovery`, `Compensation`, and
 `EffectHandlerRegistry` are internal machinery under `src/internal/`, blocked at
 the package `exports` map. Recovery is never a call: building `TimeTravel.layer`
