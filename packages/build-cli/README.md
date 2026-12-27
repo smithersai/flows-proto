@@ -21,6 +21,16 @@ The executor expands stamp tokens in command arguments just before launch.
 It inserts each value literally. Dollar signs and text that looks like a
 second stamp inside a value pass through unchanged.
 
+## Agent verdicts
+
+A cached verdict covers the rendered prompt, including file contents and
+the candidate write-set. A change to those inputs starts a new session.
+Overlapping diff declarations include each distinct base. The file list
+still includes each path once.
+
+Set `SMTHRS_AGENT_TIMEOUT_MS` to an integer from 1 to 2147483647 to
+override the default session timeout in milliseconds.
+
 ## Cache directory
 
 Every command takes `--cache-dir`, a workspace-relative directory holding the

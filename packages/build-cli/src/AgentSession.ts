@@ -39,7 +39,7 @@ import type * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import { minimatch } from "minimatch"
 import * as NodeChildProcess from "node:child_process"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import * as Fs from "node:fs/promises"
 import * as NodePath from "node:path"
 
@@ -692,18 +692,27 @@ const matchesAny = (path: string, patterns: ReadonlyArray<string>): boolean =>
 
 const nulPaths = (output: string): ReadonlyArray<string> => output.split("\0").filter((path) => path !== "")
 
-/** Files of one diff whose added lines match a pattern, from `-U0` output. */
-const filesWithMatchingAddedLines = (patch: string, pattern: RegExp): ReadonlySet<string> => {
+/**
+ * Git writes one NUL-delimited raw record per patch in the same order.
+ * With renames disabled each record is metadata followed by exactly one
+ * path. Read those paths directly, since patch headers quote unusual names.
+ */
+const filesWithMatchingAddedLines = (output: string, pattern: RegExp): ReadonlySet<string> => {
   const matched = new Set<string>()
-  let current: string | undefined
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("+++ ")) {
-      const name = line.slice(4)
-      current = name.startsWith("b/") ? name.slice(2) : name === "/dev/null" ? undefined : name
-      continue
-    }
-    if (current !== undefined && line.startsWith("+") && !line.startsWith("+++") && pattern.test(line.slice(1))) {
-      matched.add(current)
+  const boundary = output.indexOf("\0\0")
+  if (boundary < 0) return matched
+  const records = output.slice(0, boundary).split("\0")
+  let index = -1
+  let inHunk = false
+  for (const line of output.slice(boundary + 2).split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      index += 2
+      inHunk = false
+    } else if (line.startsWith("@@ ")) {
+      inHunk = true
+    } else if (inHunk && line.startsWith("+") && pattern.test(line.slice(1))) {
+      const path = records[index]
+      if (path !== undefined) matched.add(path)
     }
   }
   return matched
@@ -727,7 +736,8 @@ export const expandDiffSlice = (
   timeoutMs: number = defaultGitTimeoutMs
 ): Effect.Effect<DiffSlice, AgentTarget.AgentSessionError> =>
   Effect.gen(function*() {
-    const union = new Map<string, string>()
+    const union = new Set<string>()
+    const byBase = new Map<string, Set<string>>()
     for (const diff of diffs) {
       const filter = diff.added === undefined ? [] : ["--diff-filter=A"]
       const globs = diff.added ?? diff.paths
@@ -751,7 +761,12 @@ export const expandDiffSlice = (
           catch: (cause) => sessionError("diff", new Error(`addedLines is not a usable pattern: ${messageOf(cause)}`))
         })
         const zero = yield* runGit(workspaceRoot, [
+          "--literal-pathspecs",
           "diff",
+          "--raw",
+          "-z",
+          "--patch",
+          "--no-color",
           "--no-ext-diff",
           "--no-textconv",
           "--no-renames",
@@ -764,19 +779,19 @@ export const expandDiffSlice = (
         const matched = filesWithMatchingAddedLines(zero, pattern)
         files = files.filter((path) => matched.has(path))
       }
-      for (const path of files) union.set(path, diff.base)
+      if (files.length === 0) continue
+      const group = byBase.get(diff.base) ?? new Set<string>()
+      for (const path of files) {
+        group.add(path)
+        union.add(path)
+      }
+      byBase.set(diff.base, group)
     }
-    const files = [...union.keys()].sort()
-    if (files.length === 0) return { files, patch: "", digest: createHash("sha256").update("").digest("hex") }
+    const files = [...union].sort()
     const parts: Array<string> = []
-    const byBase = new Map<string, Array<string>>()
-    for (const [path, base] of union) {
-      const group = byBase.get(base) ?? []
-      group.push(path)
-      byBase.set(base, group)
-    }
     for (const [base, group] of [...byBase.entries()].sort(([left], [right]) => left < right ? -1 : 1)) {
       const patch = yield* runGit(workspaceRoot, [
+        "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
@@ -784,7 +799,7 @@ export const expandDiffSlice = (
         "--end-of-options",
         base,
         "--",
-        ...group.sort()
+        ...[...group].sort()
       ], timeoutMs)
       parts.push(patch)
     }
@@ -1074,8 +1089,14 @@ export const makeFileVerdictStore = (directory: string): AgentVerdictStore => ({
       try: async () => {
         await Fs.mkdir(directory, { recursive: true })
         const path = NodePath.join(directory, `${key}.json`)
-        await Fs.writeFile(`${path}.tmp`, value, "utf8")
-        await Fs.rename(`${path}.tmp`, path)
+        const temporary = `${path}.${randomUUID()}.tmp`
+        try {
+          await Fs.writeFile(temporary, value, "utf8")
+          await Fs.rename(temporary, path)
+        } catch (cause) {
+          await Fs.rm(temporary, { force: true }).catch(() => undefined)
+          throw cause
+        }
       },
       catch: (cause) => sessionError("cache", cause)
     })
@@ -1400,18 +1421,6 @@ export const runAgentLint = (
     }
     const promptText = yield* readPrompt(runtime.workspaceRoot, payload.promptPath, payload.packageDirectory)
     const session = yield* runtime.sessions.open(payload.agent)
-    const key = verdictKey({
-      kind: "lint",
-      diffDigest: slice.digest,
-      promptDigest: digestText(promptText),
-      agentIdentity: session.identity,
-      mode: payload.mode,
-      gateIdentities: []
-    })
-    if (payload.mode === "check") {
-      const cached = cachedValue(yield* runtime.verdicts.get(key), decodeLintReport)
-      if (cached !== undefined) return cached
-    }
     const purpose = payload.mode === "check" ? "lint" as const : "fix" as const
     const instruction = payload.mode === "check"
       ? "Review ONLY the diff slice below against the prompt above. Report findings; propose no edits."
@@ -1422,6 +1431,18 @@ export const runAgentLint = (
     const prompt = yield* boundedPrompt(
       `${promptText}\n\n${instruction}\n\n${envelopeContract}${filesSection}\n\n=== DIFF SLICE ===\n\n${slice.patch}`
     )
+    const key = verdictKey({
+      kind: "lint",
+      diffDigest: slice.digest,
+      promptDigest: digestText(prompt),
+      agentIdentity: session.identity,
+      mode: payload.mode,
+      gateIdentities: []
+    })
+    if (payload.mode === "check") {
+      const cached = cachedValue(yield* runtime.verdicts.get(key), decodeLintReport)
+      if (cached !== undefined) return cached
+    }
     const envelope = yield* session.run({ purpose, prompt })
     // `info` findings are advisory: they travel in the report and the log,
     // never in the verdict. A lint is red on warning and error only, or the
@@ -1480,16 +1501,6 @@ const runCandidateLoop = (
     const promptText = yield* readPrompt(runtime.workspaceRoot, payload.promptPath, payload.packageDirectory)
     const session = yield* runtime.sessions.open(payload.agent, payload.mcp)
     const sortedValues = Object.fromEntries(Object.entries(values).sort(([a], [b]) => a < b ? -1 : 1))
-    const key = verdictKey({
-      kind,
-      diffDigest: slice.digest,
-      promptDigest: digestText(`${promptText}\u0000${JSON.stringify(sortedValues)}`),
-      agentIdentity: session.identity,
-      mode: "produce",
-      gateIdentities: payload.gateIdentities
-    })
-    const cached = cachedValue(yield* runtime.verdicts.get(key), decodeDiffResult)
-    if (cached !== undefined) return cached
     const valuesSection = Object.keys(sortedValues).length === 0
       ? ""
       : `\n\n=== PAYLOAD INPUTS ===\n\n${JSON.stringify(sortedValues, null, 2)}`
@@ -1500,6 +1511,16 @@ const runCandidateLoop = (
     const basePrompt = `${promptText}${valuesSection}\n\n` +
       "Produce complete-file candidate edits that accomplish the task, confined to this write-set: " +
       `${JSON.stringify(payload.changes)}.\n\n${envelopeContract}${filesSection}${sliceSection}`
+    const key = verdictKey({
+      kind,
+      diffDigest: slice.digest,
+      promptDigest: digestText(JSON.stringify([basePrompt, payload.mcp, payload.maxRounds])),
+      agentIdentity: session.identity,
+      mode: "produce",
+      gateIdentities: payload.gateIdentities
+    })
+    const cached = cachedValue(yield* runtime.verdicts.get(key), decodeDiffResult)
+    if (cached !== undefined) return cached
     let overlay: CandidateOverlay | undefined
     let report: ReadonlyArray<AgentTarget.GateReportEntry> = []
     let prompt = basePrompt

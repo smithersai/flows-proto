@@ -90,6 +90,36 @@ const red: AgentTarget.GateReportEntry = { gate: "Vitest#gate", status: "red", d
 const green: AgentTarget.GateReportEntry = { gate: "Vitest#gate", status: "green" }
 
 describe("expandDiffSlice", () => {
+  it("uses exact paths and treats leading plus signs as added content", async () => {
+    const paths = ["src/a b.ts", "src/café.ts", "src/plus.ts", "src/space.ts", "src/[a].ts"]
+    if (process.platform !== "win32") paths.push("src/tab\tfile.ts")
+    for (const path of paths) {
+      await write(path, path === "src/plus.ts" ? "++count\n" : path === "src/space.ts" ? "++ TODO\n" : "TODO\n")
+    }
+    await write("src/a.ts", "unrelated\n")
+    await write("src/binary.bin", "\0binary\n")
+    git("add", "src")
+    const slice = await Effect.runPromise(AgentSession.expandDiffSlice(root, [
+      Input.gitDiff({ base: "HEAD", addedLines: "^(?:TODO|\\+\\+)" })
+    ]))
+    expect(slice.files).toEqual(paths.sort())
+    expect(slice.patch).not.toContain("unrelated")
+  })
+
+  it("keeps overlapping bases independent of declaration order and duplicate declarations", async () => {
+    await write("src/a.ts", "intermediate\n")
+    git("commit", "-qam", "second")
+    await write("src/a.ts", "final\n")
+    const prev = Input.gitDiff({ base: "HEAD~1" })
+    const head = Input.gitDiff({ base: "HEAD" })
+    const slice = await Effect.runPromise(AgentSession.expandDiffSlice(root, [prev, head, head]))
+    expect(slice.files).toEqual(["src/a.ts"])
+    expect(slice.patch).toContain("-export const a = 1")
+    expect(slice.patch).toContain("-intermediate")
+    expect(slice.patch.match(/\+final/g)).toHaveLength(2)
+    expect(await Effect.runPromise(AgentSession.expandDiffSlice(root, [head, prev]))).toEqual(slice)
+  })
+
   it("expands to nothing on a clean tree", async () => {
     const slice = await Effect.runPromise(
       AgentSession.expandDiffSlice(root, [Input.gitDiff({ base: "HEAD", paths: ["src/**"] })])
@@ -123,6 +153,19 @@ describe("expandDiffSlice", () => {
 })
 
 describe("Agent.Lint", () => {
+  it("replays only when the extra files in the lint prompt are unchanged", async () => {
+    await write("src/a.ts", "changed\n")
+    const sessions = scripted([{ purpose: "lint" }, { purpose: "lint" }])
+    const runtime = runtimeOf({ sessions, dataFiles: ["docs/readme.md"] })
+    const run = () => Effect.runPromise(AgentSession.runAgentLint(runtime, lintPayload()))
+    await run()
+    await run()
+    expect(sessions.spawns()).toBe(1)
+    await write("docs/readme.md", "new rules\n")
+    await run()
+    expect(sessions.spawns()).toBe(2)
+  })
+
   it("settles green with an explicit vacuous note and zero session spawns on an empty slice", async () => {
     const factory = scripted([])
     const report = await Effect.runPromise(runAgentLint(factory))
@@ -286,6 +329,33 @@ describe("Agent.Lint", () => {
 })
 
 describe("Agent.Diff", () => {
+  it("replays only for the same candidate input contents", async () => {
+    const sessions = scripted([{ purpose: "diff" }, { purpose: "diff" }])
+    const gates = AgentFake.makeScriptedGateRunner([[green], [green]])
+    const runtime = runtimeOf({ sessions, gates, dataFiles: ["src/a.ts"] })
+    const run = () => Effect.runPromise(AgentSession.runAgentDiff(runtime, diffPayload()))
+    await run()
+    await run()
+    expect(sessions.spawns()).toBe(1)
+    await write("src/a.ts", "revised\n")
+    await run()
+    expect(sessions.spawns()).toBe(2)
+  })
+
+  it("does not replay edits from a different write-set", async () => {
+    const sessions = scripted([
+      { purpose: "diff", edits: [{ path: "src/gen.ts", contents: "output" }] },
+      { purpose: "diff", edits: [] }
+    ])
+    const gates = AgentFake.makeScriptedGateRunner([[green], [green]])
+    const runtime = runtimeOf({ sessions, gates })
+    await Effect.runPromise(AgentSession.runAgentDiff(runtime, diffPayload()))
+    const payload = diffPayload({ changes: ["src/a.ts"] })
+    const result = await Effect.runPromise(AgentSession.runAgentDiff(runtime, payload))
+    expect(result.edits).toEqual([])
+    expect(sessions.spawns()).toBe(2)
+  })
+
   it("renders the runtime's data files under === FILES ===, omitting oversized and binary bodies by name", async () => {
     await Fs.mkdir(NodePath.join(root, "src"), { recursive: true })
     await Fs.writeFile(NodePath.join(root, "src/a.ts"), "export const a = 1\n")
@@ -548,6 +618,13 @@ describe("write-set applier", () => {
 })
 
 describe("scripted fake and environment selection", () => {
+  it("rejects millisecond ceilings outside the Node timer range", () => {
+    const readMs = (value: string) => AgentFake.sessionTimeoutFromEnvironment({ SMTHRS_AGENT_TIMEOUT_MS: value })
+    expect(readMs("2147483647")).toBe(2_147_483_647)
+    expect(() => readMs("2147483648")).toThrow(/2147483647/)
+    expect(() => readMs("9".repeat(400))).toThrow(/2147483647/)
+  })
+
   it("fails loudly on a purpose mismatch and on script exhaustion", async () => {
     const factory = scripted([{ purpose: "fix", findings: [] }])
     const session = await Effect.runPromise(factory.open(undefined))
@@ -873,6 +950,14 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\\"note\\
 })
 
 describe("prompt files and verdict stores", () => {
+  it("publishes complete concurrent verdict writes for the same key", async () => {
+    const store = AgentSession.makeFileVerdictStore(root)
+    const values = Array.from({ length: 12 }, (_, index) => JSON.stringify({ index }))
+    await Promise.all(values.map((value) => Effect.runPromise(store.put("shared", value))))
+    expect(values).toContain(await Effect.runPromise(store.get("shared")))
+    expect((await Fs.readdir(root)).filter((file) => file.startsWith("shared"))).toEqual(["shared.json"])
+  })
+
   it("resolves //-prefixed prompt paths from the workspace root", async () => {
     await write("src/a.ts", "export const a = 2\n")
     const factory = scripted([{ findings: [] }])
