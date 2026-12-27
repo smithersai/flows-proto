@@ -8,7 +8,7 @@ import * as KernelFileSystem from "@smthrs/kernel/FileSystem"
 import * as GrantStore from "@smthrs/kernel/GrantStore"
 import * as Workspace from "@smthrs/kernel/Workspace"
 import { Effect, Fiber, FileSystem, Layer, Path } from "effect"
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import {
   chmod,
   link,
@@ -441,6 +441,114 @@ describe("Node atomic filesystem", () => {
       // The refused operations left the root and its contents untouched.
       expect(yield* Effect.promise(() => readFile(join(root, "kept", "file.txt"), "utf8"))).toBe("inside")
     }))
+
+  it.live("ignores missing parents only for forced removal", () =>
+    Effect.gen(function*() {
+      const root = yield* Effect.promise(() => temporaryDirectory())
+      const target = join(root, "absent", "child")
+      const failure = yield* Effect.gen(function*() {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.remove(target, { force: true })
+        return yield* Effect.flip(fs.remove(target))
+      }).pipe(Effect.provide(guarded(root)))
+      expect(failure.reason).toMatchObject({ _tag: "NotFound" })
+    }))
+
+  // Run the real helper with one deterministic filesystem event between
+  // operations. This exercises races without depending on scheduler timing.
+  const runWithEvent = (root: string, operation: string, path: string, event: string, force = false) => {
+    const body = JSON.stringify({
+      operation,
+      path,
+      logicalRoot: root,
+      boundaryRoot: root,
+      options: { recursive: true, force }
+    })
+    return execFileSync(AtomicFileSystem.defaultExecutable, [
+      "-I",
+      "-X",
+      "utf8",
+      "-c",
+      event + "\n" + AtomicFileSystem.program
+    ], {
+      input: `flows-atomic/1 ${Buffer.byteLength(body)} 65536 65536 65536\n${body}`,
+      encoding: "utf8",
+      timeout: 5000
+    })
+  }
+
+  it("accepts a parent directory created concurrently during recursive mkdir", async () => {
+    const root = await temporaryDirectory()
+    const target = join(root, "shared", "child")
+    const response = runWithEvent(
+      root,
+      "makeDirectory",
+      target,
+      `
+import os, sys
+def sibling(event, args):
+    if event == "os.mkdir" and args[0] == "shared":
+        os.mkdir("./shared", dir_fd=args[2])
+sys.addaudithook(sibling)`
+    )
+    expect(response).toContain("\"ok\":true")
+    expect((await lstat(target)).isDirectory()).toBe(true)
+  })
+
+  it("finishes forced recursive removal when a listed child vanishes", async () => {
+    const root = await temporaryDirectory()
+    const target = join(root, "tree")
+    await mkdir(target)
+    await writeFile(join(target, "remaining"), "content")
+    const event = `
+import os
+listing = os.listdir
+os.listdir = lambda fd: ["vanished", *listing(fd)]`
+    expect(runWithEvent(root, "remove", target, event)).toContain("\"code\":\"ENOENT\"")
+    const response = runWithEvent(root, "remove", target, event, true)
+    expect(response).toContain("\"ok\":true")
+    await expect(lstat(target)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("skips an entry that disappears between enumeration and stat", async () => {
+    const root = await temporaryDirectory()
+    await writeFile(join(root, "vanished"), "")
+    await writeFile(join(root, "remaining"), "")
+    const response = runWithEvent(
+      root,
+      "readDirectory",
+      root,
+      `
+import os, contextlib
+scan = os.scandir
+@contextlib.contextmanager
+def disappearing(fd):
+    with scan(fd) as iterator:
+        yield iterator
+    os.unlink("vanished", dir_fd=fd)
+os.scandir = disappearing`
+    )
+    expect(response).toContain("\"value\":[\"remaining\"]")
+  })
+
+  it("skips a directory that disappears between stat and recursive open", async () => {
+    const root = await temporaryDirectory()
+    const empty = join(root, "empty")
+    await mkdir(empty)
+    await writeFile(join(root, "remaining"), "")
+    const response = runWithEvent(
+      root,
+      "readDirectory",
+      root,
+      `
+import os, sys
+def disappearing(event, args):
+    if event == "open" and args[0] == "empty":
+        os.rmdir(${JSON.stringify(empty)})
+sys.addaudithook(disappearing)`
+    )
+    expect(response).toContain("\"value\":[\"remaining\"]")
+  })
 
   it.live("only lets a recursive makeDirectory succeed over a real directory", () =>
     Effect.gen(function*() {
