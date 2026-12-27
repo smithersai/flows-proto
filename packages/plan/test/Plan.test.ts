@@ -297,6 +297,65 @@ describe("Plan.compile reader-after-writer edges", () => {
       expect(acyclic(plan)).toBe(true)
     }))
 
+  it.effect("serializes an overlapping reader behind its producer in either declaration order", () =>
+    Effect.gen(function*() {
+      const reader = draft("reader", { reads: ["input"], writes: ["shared"] })
+      const producer = draft("producer", { writes: ["shared", "input"] })
+      for (const nodes of [[reader, producer], [producer, reader]]) {
+        const plan = yield* withCrypto(compile(nodes))
+        expect(plan.nodes.find((node) => node.id === "reader")!.dependsOn).toEqual(["producer"])
+        expect(plan.nodes.find((node) => node.id === "producer")!.dependsOn).toEqual([])
+        expect(plan.nodes.map((node) => node.conflicts[0]?.strategy)).toEqual(["serialize", "serialize"])
+        expect(acyclic(plan)).toBe(true)
+      }
+      const failed = yield* withCryptoFailure(compile([{ ...reader, conflictStrategy: "fail" }, producer]))
+      expect(failed).toMatchObject({ code: "overlap_forbidden" })
+    }))
+
+  it.effect("keeps an indirect reader chain when choosing the direction of a serialize edge", () =>
+    Effect.gen(function*() {
+      const plan = yield* withCrypto(compile([
+        draft("consumer", { reads: ["middle.out"], writes: ["shared"] }),
+        draft("middle", { reads: ["source.out"], writes: ["middle.out"] }),
+        draft("source", { writes: ["source.out", "shared"] })
+      ]))
+      expect(plan.nodes[0]!.dependsOn).toEqual(["source", "middle"])
+      expect(plan.nodes[1]!.dependsOn).toEqual(["source"])
+      expect(plan.nodes[2]!.dependsOn).toEqual([])
+      expect(acyclic(plan)).toBe(true)
+    }))
+
+  it.effect("accounts for earlier serialize choices when a third writer completes a cycle", () =>
+    Effect.gen(function*() {
+      const plan = yield* withCrypto(compile([
+        draft("reader", { reads: ["input"], writes: ["shared"] }),
+        draft("other", { writes: ["shared"] }),
+        draft("producer", { writes: ["input", "shared"] })
+      ]))
+      expect(plan.nodes.map((node) => node.dependsOn)).toEqual([["producer"], ["reader", "producer"], []])
+      expect(acyclic(plan)).toBe(true)
+    }))
+
+  it.effect("keeps declaration order for two writers that each read the other's output", () =>
+    Effect.gen(function*() {
+      const plan = yield* withCrypto(compile([
+        draft("first", { reads: ["y"], writes: ["x", "shared"] }),
+        draft("second", { reads: ["x"], writes: ["y", "shared"] })
+      ]))
+      expect(plan.nodes.map((node) => node.dependsOn)).toEqual([[], ["first"]])
+      expect(acyclic(plan)).toBe(true)
+    }))
+
+  it.effect("retains serialize edges before independent read edges", () =>
+    Effect.gen(function*() {
+      const plan = yield* withCrypto(compile([
+        draft("source", { writes: ["input"] }),
+        draft("first", { writes: ["shared"] }),
+        draft("second", { reads: ["input"], writes: ["shared"] })
+      ]))
+      expect(plan.nodes[2]!.dependsOn).toEqual(["first", "source"])
+    }))
+
   it.effect("adds nothing when a dependency path already orders the pair", () =>
     Effect.gen(function*() {
       const plan = yield* withCrypto(compile([
@@ -356,6 +415,23 @@ describe("Plan.compile reader-after-writer edges", () => {
 })
 
 describe("Plan.append", () => {
+  it.effect("follows forward reader edges through the frozen plan when checking new conflicts", () =>
+    Effect.gen(function*() {
+      const base = yield* withCrypto(compile([
+        draft("reader", { reads: ["input"] }),
+        draft("prior", { writes: ["shared"] }),
+        draft("producer", { inputs: [{ _tag: "Pending", from: "prior" }], writes: ["input"] })
+      ]))
+      expect(base.nodes[0]!.dependsOn).toEqual(["producer"])
+      for (const conflictStrategy of ["serialize", "fail"] as const) {
+        const grown = yield* withCrypto(Plan.append(base, [
+          draft("last", { inputs: [{ _tag: "Pending", from: "reader" }], writes: ["shared"], conflictStrategy })
+        ]))
+        expect(grown.nodes.slice(0, 3)).toEqual(base.nodes)
+        expect(grown.nodes[3]).toMatchObject({ dependsOn: ["reader"], conflicts: [] })
+      }
+    }))
+
   it.effect("lands a reader-after-writer edge on the new node only", () =>
     Effect.gen(function*() {
       const base = yield* withCrypto(compile([draft("recorded-reader", { reads: ["out"] })]))
@@ -464,6 +540,16 @@ describe("PlanDiff.diff", () => {
         "input[0]",
         "input[1]"
       ])
+    }))
+
+  it.effect("names nondeterminism and placement edits independently", () =>
+    Effect.gen(function*() {
+      const node = draft("node")
+      const before = yield* withCrypto(compile([node]))
+      for (const change of [{ nondeterministic: true }, { placement: { tag: "local" } }] as const) {
+        const after = yield* withCrypto(compile([{ ...node, material: { ...node.material, ...change } }]))
+        expect(PlanDiff.diff(before, after).rekeyed[0]!.changed).toEqual(Object.keys(change))
+      }
     }))
 
   it.effect("says nothing changed when nothing did", () =>

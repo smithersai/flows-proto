@@ -123,8 +123,9 @@ does not exist and that the append-only triggers then forbid removing.
 Declared write sets make overlap detectable at plan time. `compile` annotates
 both members of every overlapping pair that no dependency path already orders:
 
-- `serialize` — the default; the later writer gains an ordering edge. The edge
-  is **not** key material, so a serialized node keeps its cache hit.
+- `serialize` orders writers by declaration unless a reader needs a later
+  producer first, directly or through another node. This is the default.
+  Ordering edges preserve each step's cache key.
 - `lane` — both writers get lane annotations when either asks for one; no
   ordering edge, because the lanes run concurrently and merge back.
 - `fail` — the compile fails, for flows that promise disjointness.

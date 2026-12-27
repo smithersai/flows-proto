@@ -11,6 +11,12 @@
   digest into every such node, and the keys `Plan.compile` derives for the flow
   calls that previously carried none move with it.
 
+### Fixed
+
+- Order overlapping writers behind the producers of their inputs and follow
+  forward dependencies when checking conflicts on append.
+- Report placement and nondeterminism changes in plan diffs.
+
 ### Added
 
 - The persisted plan: `Plan` (compile, append, conflict annotation),
