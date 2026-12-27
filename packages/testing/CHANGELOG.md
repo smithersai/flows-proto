@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- Isolate replay by occurrence, record synchronous failures and register late idempotency keys.
+- Skip occupied execution IDs and respect interrupts after suspension.
+- Match unordered recordings by model and compare error details and non-JSON values.
+- Grade repeated cases separately and retain judge faults even without thresholds.
+
 - Removed the test-owned omnibus capability simulator and false production
   parity claims.
 - Replaced hand-written conformance polling loops with bounded Effect

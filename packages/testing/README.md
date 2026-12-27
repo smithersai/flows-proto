@@ -90,7 +90,7 @@ Two rules the recorder follows, because a fixture is executable state:
 `RecordingModel` is the recorder on its own, for a test that wants the calls in memory rather than in a cache:
 
 ```ts
-import { RecordingModel } from "@smthrs/testing"
+import { type Fixture, RecordingModel } from "@smthrs/testing"
 import { Ref } from "effect"
 
 const recorded = yield* Ref.make<ReadonlyArray<Fixture.RecordedCall>>([])

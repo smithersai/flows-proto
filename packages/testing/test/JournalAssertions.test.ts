@@ -57,6 +57,37 @@ describe("JournalAssertions", () => {
 })
 
 describe("Divergence", () => {
+  it.each([NaN, Infinity, -Infinity])("distinguishes nested %s from null and its string form", (value) => {
+    const journal = (n: unknown) => [{ ...entries[0]!, value: { samples: [n] } }]
+    expect(Option.isNone(firstDivergence(journal(value), journal(value)))).toBe(true)
+    for (const other of [null, String(value), value === Infinity ? -Infinity : Infinity]) {
+      expect(Option.getOrThrow(firstDivergence(journal(value), journal(other)))).toMatchObject({
+        index: 0,
+        field: "value",
+        expected: { samples: [value] },
+        actual: { samples: [other] }
+      })
+    }
+  })
+
+  it("compares failure details and non-JSON values without conflating strings", () => {
+    const journal = (value: unknown) => [{ ...entries[0]!, outcome: "failed" as const, value }]
+    for (
+      const [left, right] of [
+        [new Error("a"), new Error("b")],
+        [new Error("same"), new TypeError("same")],
+        [new Date(1), new Date(2)],
+        [new Map([["key", 1]]), new Map([["key", 2]])],
+        [new Set([1]), new Set([2])],
+        [1n, 2n],
+        [1n, "1n"]
+      ]
+    ) {
+      expect(Option.getOrThrow(firstDivergence(journal(left), journal(right))).field).toBe("value")
+    }
+    expect(firstDivergence(journal(new Error("a")), journal(new Error("a")))).toEqual(Option.none())
+  })
+
   it("attributes an outcome difference", () => {
     const actual = [...entries.slice(0, 2), { ...entries[2]!, outcome: "failed" as const }]
     expect(Option.getOrThrow(firstDivergence(entries, actual))).toEqual({

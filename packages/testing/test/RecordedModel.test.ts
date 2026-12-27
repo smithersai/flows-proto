@@ -39,6 +39,17 @@ const fixture: Fixture = {
 }
 
 describe("RecordedModel", () => {
+  it.effect("prefers a matching model among unordered requests with the same shape", () =>
+    Effect.gen(function*() {
+      const first = fixture.calls[0]!
+      const second = { ...first, model: "other", request: { ...first.request, modelId: "other" } }
+      const replay = yield* make({ calls: [first, second] })
+      yield* Stream.runCollect(replay.model.stream(second.request))
+      expect(yield* replay.controller.unconsumed()).toEqual([first])
+      yield* Stream.runCollect(replay.model.stream(first.request))
+      expect(yield* replay.controller.unconsumed()).toEqual([])
+    }))
+
   it.effect("replays recorded events in order", () =>
     Effect.gen(function*() {
       const replay = yield* make(fixture)
