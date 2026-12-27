@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Distinguish plan edges by both endpoints when node IDs contain `->`.
 - Isolate replay by occurrence, record synchronous failures and register late idempotency keys.
 - Keep live execution waiters together on resume and allow retries after submission failures.
 - Skip occupied execution IDs and respect interrupts after suspension.

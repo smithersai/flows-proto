@@ -96,6 +96,34 @@ describe("PlanAssertions", () => {
       yield* assertFailure(expectPlan(plan).edges([["read-pr", "lint"]], { exact: true }), "unexpected_edge")
     }))
 
+  const first = { from: "a -> b", to: "c" }
+  const second = { from: "a", to: "b -> c" }
+  const nodes = [first.from, first.to, second.from, second.to].map((id) => ({
+    id,
+    key: id,
+    kind: "step",
+    effects: [],
+    sealed: true
+  }))
+
+  it.effect("reports missing edges even when an actual edge has the same display label", () =>
+    Effect.gen(function*() {
+      const actual = expectPlan(Plan.make({ nodes, edges: [first] }))
+      yield* actual.edges([[first.from, first.to]], { exact: true })
+      const error = yield* actual.edges([second]).pipe(Effect.flip)
+      expect(error.code).toBe("missing_edge")
+      expect(error.message).toContain("\"a\" -> \"b -> c\"")
+      expect(error.message).toContain("\"a -> b\" -> \"c\"")
+    }))
+
+  it.effect("detects unexpected edges with a shared display label only in exact mode", () =>
+    Effect.gen(function*() {
+      const actual = expectPlan(Plan.make({ nodes, edges: [first, second] }))
+      yield* actual.edges([first])
+      yield* actual.edges([first, [second.from, second.to]], { exact: true })
+      yield* assertFailure(actual.edges([[first.from, first.to]], { exact: true }), "unexpected_edge")
+    }))
+
   it.effect("asserts keys, placements, declared effects, and envelopes", () =>
     Effect.gen(function*() {
       yield* expectPlan(plan).keys({ "read-pr": "key:read-pr", review: "key:review" })
