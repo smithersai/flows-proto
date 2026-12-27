@@ -230,10 +230,10 @@ export const packageDefaults = PackageDefaults({
 ```
 
 Synthesis calls the macro with `{ cwd: <directory>, ...attrs }`. See
-[Default targets](default-targets.md).
+[Default targets](../workspace/structure.md#default-target-synthesis).
 
 ## Next
 
-- [Default targets](default-targets.md)
+- [Default targets](../workspace/structure.md#default-target-synthesis)
 - [Writing targets](writing-targets.md)
 - [StandardPackage reference](../reference/targets/standard-package.md)

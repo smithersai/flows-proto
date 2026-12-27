@@ -6,7 +6,7 @@ Expands one conventional TypeScript package into `lib`, `check`, `test`,
 `StandardPackage` is a **macro**, not a target. It has no id, no attrs schema, no
 node in the graph, and no label. It calls [TsBuild](ts-build.md),
 [Typecheck](typecheck.md), [Vitest](vitest.md), [EsLint](es-lint.md),
-[Dprint](dprint.md), [DocsParity](docs-parity.md), and [NodeTest](node-test.md) and returns their
+[Dprint](../../../../targets/src/Dprint.ts), [DocsParity](docs-parity.md), and [NodeTest](node-test.md) and returns their
 targets.
 
 ```ts
@@ -94,7 +94,7 @@ export const packageDefaults = PackageDefaults({
 })
 ```
 
-See [Default targets](../../extending/default-targets.md).
+See [Default targets](../../workspace/structure.md#default-target-synthesis).
 
 ## Status
 
@@ -105,5 +105,5 @@ own. The six targets it emits each carry their own; all six execute today.
 
 - [Writing macros](../../extending/writing-macros.md)
 - [TsBuild](ts-build.md), [Typecheck](typecheck.md), [Vitest](vitest.md),
-  [EsLint](es-lint.md), [Dprint](dprint.md), [DocsParity](docs-parity.md),
+  [EsLint](es-lint.md), [Dprint](../../../../targets/src/Dprint.ts), [DocsParity](docs-parity.md),
   [NodeTest](node-test.md)

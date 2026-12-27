@@ -114,4 +114,4 @@ the same build dependencies.
 - [SortPackageJson](sort-package-json.md)
 - [PackageLint](package-lint.md)
 - [NpmPublish](npm-publish.md)
-- [Default targets](../../extending/default-targets.md)
+- [Default targets](../../workspace/structure.md#default-target-synthesis)

@@ -66,5 +66,5 @@ offline and does not invoke a model.
 ## See also
 
 - [Running targets](../../workspace/running-targets.md)
-- [Default targets](../../extending/default-targets.md)
+- [Default targets](../../workspace/structure.md#default-target-synthesis)
 - [PackageJson](package-json-gen.md)

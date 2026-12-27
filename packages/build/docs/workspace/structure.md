@@ -144,8 +144,7 @@ path-derived label, with names sorted so synthesis is deterministic. A macro tha
 returns no targets fails with `default target synthesized no targets for //<dir>`.
 
 The root `BUILD.ts` is always loaded before any synthesis decision, so
-workspace-level declarations are in scope. See
-[Default targets](../extending/default-targets.md).
+workspace-level declarations are in scope.
 
 ## Host state
 

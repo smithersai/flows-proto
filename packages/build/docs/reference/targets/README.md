@@ -114,7 +114,7 @@ These modules are not targets. They are documented elsewhere.
 | `Input`           | [Inputs](../../concepts/inputs.md)                                                                      |
 | `Exec`            | [Actions and boundaries](../../concepts/actions-and-boundaries.md)                                      |
 | `Workspace`       | [Workspace reference](../config.md)                                                                     |
-| `PackageDefaults` | [Default targets](../../extending/default-targets.md)                                                   |
+| `PackageDefaults` | [Default targets](../../workspace/structure.md#default-target-synthesis)                                                   |
 
 ## Conventions shared by every tool-running target
 

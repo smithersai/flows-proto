@@ -124,4 +124,4 @@ generated knip config before running knip. See
 
 - [Labels](labels.md)
 - [Caching](../workspace/caching.md)
-- [Default targets](../extending/default-targets.md)
+- [Default targets](../workspace/structure.md#default-target-synthesis)
