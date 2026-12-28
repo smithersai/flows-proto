@@ -6,6 +6,12 @@ Workspace gateway contracts and supervision ports for flows. It defines gateway 
 npm install @smthrs/gateway
 ```
 
+On Node.js 22.19 or later, both ESM and CommonJS consumers can import the
+package root and its public subpaths. TypeScript selects the matching
+declarations under `module: "node16"` or `"nodenext"`. If a CommonJS consumer
+reports TS1479 for a gateway import, upgrade to a build with separate
+`import` and `require` declarations. Existing import paths stay the same.
+
 ## Public API
 
 The root entry point exports these namespaces; local modules are also importable from `@smthrs/gateway/<Module>`.

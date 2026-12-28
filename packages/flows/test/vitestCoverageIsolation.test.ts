@@ -74,9 +74,9 @@ describe("vitest coverage isolation conformance", () => {
         const stem = subpath === "." ? "index" : "*"
         const esm = `./dist/esm/${stem}`
         const cjs = `./dist/cjs/${stem}`
-        // Capability emits separate declarations for each module format.
+        // Capability and gateway emit separate declarations for each module format.
         // Pin both paths exactly, including the types condition in each.
-        if (name === "capability") {
+        if (name === "capability" || name === "gateway") {
           expect(target).toEqual({
             import: { types: `${esm}.d.ts`, default: `${esm}.js` },
             require: { types: `${cjs}.d.ts`, default: `${cjs}.js` }
