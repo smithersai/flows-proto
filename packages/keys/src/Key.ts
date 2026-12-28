@@ -13,6 +13,9 @@
  * and both remain decodable, so a stored key never becomes ambiguous about
  * which scheme produced it.
  *
+ * Read a stored key with `Schema.toType(Key)`. Decoding through `Key` itself
+ * always derives a new key, even from a string that is already a key.
+ *
  * @since 0.1.0
  */
 import { Canonical } from "@smthrs/canonical/Canonical"
@@ -54,6 +57,10 @@ export type Key = typeof Key.Type
  * The input is serialized with RFC 8785 canonical JSON and hashed through
  * the injected Effect `Crypto` service. Decoding therefore requires `Crypto`.
  * The key cannot be encoded back into the value that produced it.
+ *
+ * An existing key string is hashed like any other input. To validate a stored
+ * key and keep it unchanged, including as a field of a persisted row, use
+ * `Schema.toType(Key)`.
  *
  * @category transformations
  * @since 0.1.0

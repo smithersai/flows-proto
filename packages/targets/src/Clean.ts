@@ -58,6 +58,14 @@ const scoped = (path: string): string => {
   return normalized
 }
 
+/** Scopes one path to remove, which may not be the directory itself. */
+const removable = (path: string): string => {
+  const normalized = scoped(path)
+  // `normalize` keeps a trailing slash, so `./` and `dist/../` both yield `./`.
+  if (normalized === "./") throw new Error(`Clean only removes paths inside its directory: ${path}`)
+  return normalized
+}
+
 /**
  * Plans deletion of explicitly declared generated paths.
  *
@@ -82,7 +90,7 @@ export const Clean = Target.make("Clean", {
     const targets = [
       ...attrs.paths,
       ...(attrs.includeNodeModules ? ["node_modules"] : [])
-    ].map(scoped)
+    ].map(removable)
     return Target.runTool({
       cwd: attrs.cwd === "." ? "." : scoped(attrs.cwd),
       argv: Runtime.evaluate(attrs.runtime, removeScript, [...targets])

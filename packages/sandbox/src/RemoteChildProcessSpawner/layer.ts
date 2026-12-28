@@ -76,7 +76,25 @@ const suppliesStdin = (options: ChildProcess.CommandOptions): boolean => {
   return Stream.isStream(stdin) || Stream.isStream(stdin.stream)
 }
 
-const validateCommand = (command: ChildProcess.Command): Effect.Effect<void, PlatformError.PlatformError> => {
+type OutputOption =
+  | ChildProcess.CommandOutput
+  | { readonly stream?: ChildProcess.CommandOutput | undefined }
+  | undefined
+
+const dispositionOf = (option: OutputOption) =>
+  option === undefined || typeof option === "string" || Sink.isSink(option) ? option : option.stream
+
+const isPiped = (option: OutputOption): boolean => {
+  const disposition = dispositionOf(option)
+  return disposition === undefined || disposition === "pipe" || disposition === "overlapped"
+}
+
+// `last` marks the stage whose output the handle exposes. The remote side merges
+// every stage's stderr, so an earlier stage's disposition cannot be applied.
+const validateCommand = (
+  command: ChildProcess.Command,
+  last = true
+): Effect.Effect<void, PlatformError.PlatformError> => {
   if (command._tag === "PipedCommand") {
     if (command.options.from !== undefined && command.options.from !== "stdout") {
       return Effect.fail(rejected(`a remote session cannot pipe from ${command.options.from}`))
@@ -84,7 +102,14 @@ const validateCommand = (command: ChildProcess.Command): Effect.Effect<void, Pla
     if (command.options.to !== undefined && command.options.to !== "stdin") {
       return Effect.fail(rejected(`a remote session cannot pipe to ${command.options.to}`))
     }
-    return Effect.andThen(validateCommand(command.left), validateCommand(command.right))
+    return Effect.andThen(validateCommand(command.left, false), validateCommand(command.right, last))
+  }
+  if (!last) {
+    for (const output of ["stdout", "stderr"] as const) {
+      if (!isPiped(command.options[output])) {
+        return Effect.fail(rejected(`a remote session cannot apply ${output} options to an earlier pipeline stage`))
+      }
+    }
   }
   if (suppliesStdin(command.options)) {
     return Effect.fail(rejected("a remote session cannot supply stdin to a command"))
@@ -103,12 +128,10 @@ const validateCommand = (command: ChildProcess.Command): Effect.Effect<void, Pla
 
 const outputStream = (
   stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
-  option: ChildProcess.CommandOutput | { readonly stream?: ChildProcess.CommandOutput | undefined } | undefined
+  option: OutputOption
 ): Stream.Stream<Uint8Array, PlatformError.PlatformError> => {
-  const disposition = option === undefined || typeof option === "string" || Sink.isSink(option)
-    ? option
-    : option.stream
-  if (disposition === undefined || disposition === "pipe" || disposition === "overlapped") return stream
+  if (isPiped(option)) return stream
+  const disposition = dispositionOf(option)
   if (Sink.isSink(disposition)) return Stream.transduce(stream, disposition)
   return Stream.empty
 }
@@ -145,19 +168,19 @@ const handleOf = (
     const stdout = outputStream(rawStdout, options.stdout)
     const stderr = outputStream(rawStderr, options.stderr)
     const completed = yield* Deferred.make<ExitCode, PlatformError.PlatformError>()
-    // Either settlement of the provider's exit observation — a code or a
-    // failure — means the remote process is gone, so both clear `running`:
-    // a handle whose exit could not be read must not keep reporting itself
-    // as a live process.
+    const markEnded = Effect.sync(() => {
+      running = false
+    })
+    // Closing the process scope ends the remote process. The finalizer covers
+    // an observer that is interrupted before it ever starts.
+    yield* Effect.addFinalizer(() => markEnded)
+    // Every settlement of the provider's exit observation (a code, a failure,
+    // a defect, or an interruption) clears `running`: a handle whose exit could
+    // not be read must not keep reporting itself as a live process.
     const observeExit = process.exitCode.pipe(
-      Effect.mapError((error) => {
-        running = false
-        return platformError("exitCode", command)(error)
-      }),
-      Effect.map((code) => {
-        running = false
-        return ExitCode(code)
-      })
+      Effect.ensuring(markEnded),
+      Effect.mapError(platformError("exitCode", command)),
+      Effect.map((code) => ExitCode(code))
     )
     // Observe completion independently of whether a caller awaits `exitCode`.
     // The Deferred memoizes the one provider observation for every waiter, and

@@ -60,7 +60,8 @@ export const BiomeReport = Schema.Struct({
  */
 export type BiomeReport = typeof BiomeReport.Type
 
-const globMagic = /[*?[\]{}!()|@+]/
+// `@` and `+` are magic only before `(`, which the class already matches.
+const globMagic = /[*?[\]{}!()|]/
 
 /**
  * Reduces declared sources to the path arguments Biome accepts.
@@ -93,8 +94,10 @@ const biomePaths = (sources: ReadonlyArray<Input.Declared>): ReadonlyArray<strin
  * `biome format` run in its default check mode when `format` is enabled,
  * both from `cwd` through the shared {@link Exec.Exec} action with the
  * declared configuration passed as `--config-path`. When `unsafe` is true
- * the check run forwards `--unsafe`. Tools resolve through `pnpm exec`,
- * matching the pnpm workspace install target. Key material contains source
+ * the check run forwards `--unsafe`. When `format` is false the check run
+ * passes `--formatter-enabled=false`, because `biome check` otherwise checks
+ * formatting too. Tools resolve through `pnpm exec`, matching the pnpm
+ * workspace install target. Key material contains source
  * and configuration digests, dependency keys, enabled check families, and
  * unsafe-target policy. This combines tevm's `lint:check` and `format:check`
  * targets using Biome prior art. Executing the plan requires
@@ -124,6 +127,7 @@ export const BiomeCheck = Target.make("BiomeCheck", {
         "biome",
         "check",
         ...(attrs.unsafe ? ["--unsafe"] : []),
+        ...(attrs.format ? [] : ["--formatter-enabled=false"]),
         ...shared
       ])
     })

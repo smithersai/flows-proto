@@ -815,7 +815,7 @@ export const DiffAttrs = Schema.Struct({
   secrets: Schema.optional(Attr.Secrets),
   sandbox: Schema.optional(Attr.Sandbox),
   approval: Schema.optional(Attr.Approval),
-  maxRounds: Schema.Number.check(
+  maxRounds: Schema.Int.check(
     Schema.isGreaterThanOrEqualTo(1),
     Schema.isLessThanOrEqualTo(maximumRounds)
   )
@@ -877,7 +877,7 @@ export const PrAttrs = Schema.Struct({
   secrets: Schema.optional(Attr.Secrets),
   sandbox: Schema.optional(Attr.Sandbox),
   approval: Schema.optional(Attr.Approval),
-  maxRounds: Schema.optional(Schema.Number.check(
+  maxRounds: Schema.optional(Schema.Int.check(
     Schema.isGreaterThanOrEqualTo(1),
     Schema.isLessThanOrEqualTo(maximumRounds)
   ))

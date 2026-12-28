@@ -33,8 +33,11 @@ const makeTestRemote = (options: {
     cancellations: 0
   }
 
+  // Own keys only: a command named `toString` must not resolve to `Object.prototype`.
+  const scripts: Readonly<Record<string, TestScript>> = options.scripts ?? {}
   const script = (command: string): TestScript =>
-    options.scripts?.[command] ?? { stderr: `command not found: ${command}\n`, exitCode: 127 }
+    (Object.hasOwn(scripts, command) ? scripts[command] : undefined) ??
+      { stderr: `command not found: ${command}\n`, exitCode: 127 }
 
   const provider: TestRemoteProvider = {
     state,

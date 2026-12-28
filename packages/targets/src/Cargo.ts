@@ -723,8 +723,10 @@ export const packageArgs = (
 export const binaries = (attrs: unknown): ReadonlyArray<string> => {
   const values = (typeof attrs === "object" && attrs !== null ? attrs : {}) as Record<string, unknown>
   const profile = typeof values["profile"] === "string" ? values["profile"] : "dev"
-  const directory = profile === "dev" ? "debug" : profile
-  return optionalArray(values["bins"]).map((bin) => `target/${directory}/${bin}`)
+  // Cargo builds `test` into the dev directory and `bench` into the release one.
+  const directory = profile === "dev" || profile === "test" ? "debug" : profile === "bench" ? "release" : profile
+  const root = typeof values["target"] === "string" ? `target/${values["target"]}` : "target"
+  return optionalArray(values["bins"]).map((bin) => `${root}/${directory}/${bin}`)
 }
 
 /**
@@ -840,7 +842,7 @@ export const manifestFacts = (
       name = value
       continue
     }
-    if (path.length < 3 || path[0] !== "package" || path[1] !== "metadata") continue
+    if (path.length < 2 || path[0] !== "package" || path[1] !== "metadata") continue
     let table = metadata
     for (const segment of path.slice(2)) {
       const existing = table[segment]
@@ -892,10 +894,16 @@ const requireOneSelector = (id: string, attrs: unknown, selectors: ReadonlyArray
   }
 }
 
-/** Whether an argument selects the package-mode target rather than a BUILD-era check. */
-const namesCrates = (attrs: unknown): boolean =>
+/**
+ * Whether an argument declares the package-mode target rather than a BUILD-era check.
+ *
+ * Any attr the check does not take, the crate selectors included, means the
+ * caller wants the target, so a forgotten selector is refused by
+ * {@link requireOneSelector} instead of silently dropping those attrs.
+ */
+const namesPackageAttrs = (attrs: unknown, checkOptions: ReadonlyArray<string>): boolean =>
   typeof attrs === "object" && attrs !== null &&
-  crateSelectors.some((selector) => (attrs as Record<string, unknown>)[selector] !== undefined)
+  Object.entries(attrs).some(([key, value]) => value !== undefined && !checkOptions.includes(key))
 
 const fetchDefinition = Target.make("Cargo.Fetch", {
   attrs: FetchAttrs,
@@ -1112,7 +1120,9 @@ export function Clippy(options?: {
 }): ClippyCheck
 export function Clippy(attrs: (typeof PackageClippyAttrs)["~type.make.in"]): Target.AnyTarget
 export function Clippy(attrs?: unknown): ClippyCheck | Target.AnyTarget {
-  if (!namesCrates(attrs)) return clippyCheck(attrs as Parameters<typeof clippyCheck>[0])
+  if (!namesPackageAttrs(attrs, ["allTargets", "locked", "denyWarnings"])) {
+    return clippyCheck(attrs as Parameters<typeof clippyCheck>[0])
+  }
   requireOneSelector("Cargo.Clippy", attrs, crateSelectors)
   return packageClippyDefinition(
     attrs as (typeof PackageClippyAttrs)["~type.make.in"]
@@ -1136,7 +1146,7 @@ export function Clippy(attrs?: unknown): ClippyCheck | Target.AnyTarget {
 export function Test(options?: { readonly locked?: boolean | undefined }): TestCheck
 export function Test(attrs: (typeof PackageTestAttrs)["~type.make.in"]): Target.AnyTarget
 export function Test(attrs?: unknown): TestCheck | Target.AnyTarget {
-  if (!namesCrates(attrs)) return testCheck(attrs as Parameters<typeof testCheck>[0])
+  if (!namesPackageAttrs(attrs, ["locked"])) return testCheck(attrs as Parameters<typeof testCheck>[0])
   requireOneSelector("Cargo.Test", attrs, crateSelectors)
   return packageTestDefinition(attrs as (typeof PackageTestAttrs)["~type.make.in"])
 }

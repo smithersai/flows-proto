@@ -24,13 +24,14 @@
  * - **No process identity.** `pid` is a module counter, not a pid on either
  *   side of the seam, and `unref` is a no-op: this process holds no reference to
  *   a remote one. `isRunning` answers from what this side has observed, not from
- *   the remote process table — nothing pushes an exit across the seam, so it
- *   turns `false` when a caller observes `exitCode` rather than when the remote
- *   process actually ends.
+ *   the remote process table: the adapter watches the provider's `exitCode` from
+ *   the moment of spawn, and `isRunning` turns `false` once that settles or the
+ *   process scope closes, whether or not a caller awaits `exitCode`.
  * - **No pipeline routing between processes.** A `PipedCommand` is rendered
  *   into the single command line the remote side parses, so the `|` reaches the
  *   remote shell rather than this adapter. A non-default `from` or `to` cannot
- *   survive that rendering and is rejected.
+ *   survive that rendering and is rejected, as is a non-default `stdout` or
+ *   `stderr` disposition on any stage before the last.
  * - **No extra file descriptors.** `getInputFd` returns `Sink.drain` and
  *   `getOutputFd` returns `Stream.empty` — the same answer
  *   `NodeChildProcessSpawner` gives for a descriptor that was never configured.

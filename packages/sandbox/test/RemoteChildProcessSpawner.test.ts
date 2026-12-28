@@ -448,7 +448,43 @@ describe("RemoteChildProcessSpawner", () => {
       "additional file descriptors"
     ],
     ["a custom shell", ChildProcess.make("quiet", [], { shell: "/bin/zsh" }), "requested shell"],
-    ["a detached process", ChildProcess.make("quiet", [], { detached: true }), "detach"]
+    ["a detached process", ChildProcess.make("quiet", [], { detached: true }), "detach"],
+    [
+      "an ignored stderr on an earlier pipeline stage",
+      ChildProcess.pipeTo(ChildProcess.make("left", [], { stderr: "ignore" }), ChildProcess.make("right")),
+      "stderr options to an earlier pipeline stage"
+    ],
+    [
+      "a stderr sink on an earlier pipeline stage",
+      ChildProcess.pipeTo(
+        ChildProcess.make("left", [], {
+          stderr: Sink.map(Sink.collect<Uint8Array>(), () => new Uint8Array())
+        }),
+        ChildProcess.make("right")
+      ),
+      "stderr options to an earlier pipeline stage"
+    ],
+    [
+      "an ignored stdout on an earlier pipeline stage",
+      ChildProcess.pipeTo(ChildProcess.make("left", [], { stdout: "ignore" }), ChildProcess.make("right")),
+      "stdout options to an earlier pipeline stage"
+    ],
+    [
+      "an ignored stderr on the middle stage of a right-nested pipeline",
+      ChildProcess.pipeTo(
+        ChildProcess.make("left"),
+        ChildProcess.pipeTo(ChildProcess.make("middle", [], { stderr: "ignore" }), ChildProcess.make("right"))
+      ),
+      "stderr options to an earlier pipeline stage"
+    ],
+    [
+      "an ignored stderr on the middle stage of a left-nested pipeline",
+      ChildProcess.pipeTo(
+        ChildProcess.pipeTo(ChildProcess.make("left"), ChildProcess.make("middle", [], { stderr: "ignore" })),
+        ChildProcess.make("right")
+      ),
+      "stderr options to an earlier pipeline stage"
+    ]
   ])("rejects %s instead of changing its meaning", ([_name, command, message]) =>
     Effect.gen(function*() {
       const provider = RemoteChildProcessSpawner.TestRemote.make({})
@@ -550,7 +586,7 @@ describe("RemoteChildProcessSpawner", () => {
         scripts: { "left | right": { stdout: "ok" } }
       })
       const command = ChildProcess.pipeTo(
-        ChildProcess.make("left", [], { additionalFds: {}, stdin: "pipe" }),
+        ChildProcess.make("left", [], { additionalFds: {}, stdin: "pipe", stdout: "pipe", stderr: {} }),
         ChildProcess.make("right", [], { stdout: {}, stderr: {} }),
         { from: "stdout", to: "stdin" }
       )
@@ -582,6 +618,19 @@ describe("RemoteChildProcessSpawner test double scripting", () => {
       )
 
       expect(result).toEqual({ stderr: "command not found: nope\n", exitCode: 127 })
+    }))
+
+  it.effect("does not resolve an unscripted command to an inherited object member", () =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: {} })
+
+      const exitCode = yield* (
+        Effect.flatMap(ChildProcessSpawner, (spawner) => spawner.exitCode(ChildProcess.make("toString"))).pipe(
+          Effect.provide(RemoteChildProcessSpawner.layer(provider))
+        )
+      )
+
+      expect(exitCode).toBe(127)
     }))
 
   it.effect("answers a scripted command with no declared output as an empty success", () =>
@@ -621,6 +670,53 @@ describe("RemoteChildProcessSpawner test double scripting", () => {
 })
 
 describe("RemoteChildProcessSpawner handle state", () => {
+  it.effect("reports isRunning false after the process scope closes", () =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.TestRemote.make({ scripts: { pending: { pending: true } } })
+
+      const observed = yield* (
+        Effect.gen(function*() {
+          const spawner = yield* ChildProcessSpawner
+          // `Effect.scoped` ends the process; the handle outlives it on purpose.
+          const { before, handle } = yield* Effect.scoped(
+            Effect.gen(function*() {
+              const handle = yield* spawner.spawn(ChildProcess.make("pending"))
+              return { before: yield* handle.isRunning, handle }
+            })
+          )
+          return { before, after: yield* handle.isRunning }
+        }).pipe(Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      )
+
+      expect(observed).toEqual({ before: true, after: false })
+    }))
+
+  it.effect("reports isRunning false after the provider's exit observation dies", () =>
+    Effect.gen(function*() {
+      const provider = RemoteChildProcessSpawner.Provider.of({
+        session: "exit-defect",
+        open: () => Effect.void,
+        spawn: () =>
+          Effect.succeed({
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            exitCode: Effect.die("exit observation defect")
+          })
+      })
+
+      const observed = yield* (
+        Effect.gen(function*() {
+          const spawner = yield* ChildProcessSpawner
+          const handle = yield* spawner.spawn(ChildProcess.make("exit-defect"))
+          const exit = yield* Effect.exit(handle.exitCode)
+          return { exit, running: yield* handle.isRunning }
+        }).pipe(Effect.scoped, Effect.provide(RemoteChildProcessSpawner.layer(provider)))
+      )
+
+      expect(Exit.isFailure(observed.exit)).toBe(true)
+      expect(observed.running).toBe(false)
+    }))
+
   it.effect("allocates concurrent handles independently while recording commands in call order", () =>
     Effect.gen(function*() {
       const provider = RemoteChildProcessSpawner.TestRemote.make({

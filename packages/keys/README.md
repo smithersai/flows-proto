@@ -15,7 +15,7 @@ owns the injected hashing operation. Consumers should treat keys as opaque
 identifiers and should not attempt to recover the input from them.
 
 ```sh
-pnpm add @smthrs/keys
+pnpm add @smthrs/keys effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108
 ```
 
 ```ts
@@ -28,6 +28,18 @@ const key = Effect.runSync(
     .pipe(Effect.provide(NodeCrypto.layer))
 )
 // "key1_<64 lowercase hex>"
+```
+
+`Key` is a one-way derivation, so decoding through it always hashes its input,
+even when that input is already a key. To read a stored key back, validate it
+with `Schema.toType(Key)`, which returns a key of any version unchanged:
+
+```ts
+import { Key } from "@smthrs/keys"
+import { Schema } from "effect"
+
+const StoredKey = Schema.toType(Key)
+const stored = Schema.decodeUnknownSync(StoredKey)(`key1_${"a".repeat(64)}`)
 ```
 
 See the [keys reference](../../docs/reference/keys.md).

@@ -155,8 +155,10 @@ constructors the legacy `Smithers.CargoLint` and `Smithers.CargoTest` targets
 take as an attr. The crate selector tells the two apart: every package-mode
 declaration names one and no BUILD-era call ever passes one, so
 `Smithers.Cargo.Clippy()` is still a check value and
-`Smithers.Cargo.Clippy({ workspace: true })` is a target. A repository moving
-from `BUILD.ts` to `PACKAGE.ts` does not rename its cargo gates.
+`Smithers.Cargo.Clippy({ workspace: true })` is a target. Passing a
+package-mode attr such as `lib` or `noRun` without a selector is an error. A
+repository moving from `BUILD.ts` to `PACKAGE.ts` does not rename its cargo
+gates.
 
 A build target may be a tool edge. `S.Shell.Build({ bin: sdk.buildCli })` and
 `S.Generate({ bin: sdk.buildCli })` spawn the one binary that build declares

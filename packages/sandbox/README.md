@@ -22,7 +22,9 @@ Command-supplied stdin streams, additional file descriptors, custom shell
 paths, detached processes, and non-default pipeline routing fail with a
 `BadArgument` `PlatformError` because the provider contract cannot preserve
 their semantics. Output `pipe` / `ignore` / `inherit` dispositions and output
-sinks are honored by the adapter.
+sinks are honored on a single command and on the last stage of a pipeline.
+Earlier stages share one remote stderr, so a non-default output disposition on
+any of them fails with the same `BadArgument`.
 
 The package is browser-bundleable: it adapts a provider a caller hands it and
 owns no host access of its own. `pnpm run browser` at the repository root pins

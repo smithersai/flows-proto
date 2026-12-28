@@ -26,6 +26,15 @@ describe("Key", () => {
     expect(() => Schema.decodeUnknownSync(Schema.toType(Keys.Key))("key1_invalid")).toThrow()
   })
 
+  it("reads a stored key through toType and derives a new one through Key", () => {
+    // A key-shaped string is a legitimate derivation input, so `Key` hashes it
+    // like any other value. `Schema.toType(Key)` is the documented way to read.
+    for (const stored of [decode({ operation: "compile" }), `key2_${"a".repeat(64)}`]) {
+      expect(Schema.decodeUnknownSync(Schema.toType(Keys.Key))(stored)).toBe(stored)
+      expect(decode(stored)).not.toBe(stored)
+    }
+  })
+
   it("reports non-canonicalizable inputs as schema errors", () => {
     const error = Effect.runSync(Effect.flip(provideCrypto(Schema.decodeUnknownEffect(Keys.Key)({ value: 1n }))))
     expect(error._tag).toBe("SchemaError")
