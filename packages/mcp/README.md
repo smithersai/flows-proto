@@ -43,7 +43,9 @@ export const listNames = (command: string, args: string[]) =>
 `McpFlows.connected` needs `ChildProcessSpawner` and a `Scope` in its
 requirements — the same services a host already provides for
 `StandardFlows.shell`. The connection's lifetime is the scope's lifetime;
-closing it tears down the spawned server.
+closing it tears down the spawned server. If either pipe closes, pending
+and later tool calls fail with `connection_closed`. Reconnect to open a new
+session before making further calls.
 
 Each tool becomes a flow named `mcp/<server>/<tool>`, with the server's own
 JSON Schema disclosed as the flow's input document. Capabilities and effects

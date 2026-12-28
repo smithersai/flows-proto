@@ -57,8 +57,8 @@ const closed = (server: string, reason: string): McpError =>
  *
  * The connection is scoped: the writer and reader loops are daemon fibers
  * forked into the calling scope, and closing that scope tears the process
- * down with it. Every request pending when the connection closes fails with
- * `connection_closed` instead of hanging forever.
+ * down with it. Pending requests and subsequent sends fail with
+ * `connection_closed` once either pipe closes.
  *
  * @category constructors
  * @since 0.1.0
@@ -89,23 +89,31 @@ export const connect = (
     const nextId = yield* Ref.make(0)
     const pending = yield* Ref.make(HashMap.empty<number, Deferred.Deferred<unknown, McpError>>())
     const outbound = yield* Queue.unbounded<Uint8Array>()
+    const terminal = yield* Deferred.make<McpError>()
 
-    /** Fails and forgets every request still waiting on a reply. */
-    const rejectPending = (error: McpError) =>
+    // Shut down admission before draining pending. Requests register before
+    // offering, so a concurrent send either joins the drain or sees a failed
+    // offer. Both paths report the first close reason.
+    const close = (error: McpError) =>
       Effect.gen(function*() {
+        if (!(yield* Deferred.succeed(terminal, error))) return
+        yield* Queue.shutdown(outbound)
         const map = yield* Ref.getAndSet(pending, HashMap.empty())
         yield* Effect.forEach(HashMap.values(map), (deferred) => Deferred.fail(deferred, error), {
           discard: true
         })
       })
 
-    // Writer: drains outbound frames into the process's stdin for the life of
-    // the connection scope. A write failure is the same "connection is gone"
-    // fact the reader loop reports, so it collapses pending requests too.
+    const enqueue = (message: Rpc.Outbound) =>
+      Effect.gen(function*() {
+        const offered = yield* Queue.offer(outbound, Rpc.encode(message))
+        if (!offered) return yield* Effect.fail(yield* Deferred.await(terminal))
+      })
+
+    // A writer that completes normally also leaves the queue without a consumer.
     yield* Stream.fromQueue(outbound).pipe(
       Stream.run(handle.stdin),
-      Effect.mapError(() => closed(options.server, "stdin closed")),
-      Effect.tapError(rejectPending),
+      Effect.ensuring(close(closed(options.server, "stdin closed"))),
       Effect.ignore,
       Effect.forkScoped
     )
@@ -123,7 +131,6 @@ export const connect = (
           const map = yield* Ref.get(pending)
           const deferred = HashMap.get(map, message.id)
           if (Option.isNone(deferred)) return
-          yield* Ref.update(pending, HashMap.remove(message.id))
           if (message.error !== undefined) {
             yield* Deferred.fail(
               deferred.value,
@@ -137,22 +144,27 @@ export const connect = (
       // A clean EOF is still a closed MCP connection. Node reports an
       // ordinary child exit by ending stdout successfully, so only handling
       // stream failures would leave an in-flight request waiting forever.
-      Effect.ensuring(rejectPending(closed(options.server, "stdout closed"))),
+      Effect.ensuring(close(closed(options.server, "stdout closed"))),
       Effect.ignore,
       Effect.forkScoped
     )
+
+    yield* Effect.addFinalizer(() => close(closed(options.server, "connection scope closed")))
 
     const request = (method: string, params?: unknown): Effect.Effect<unknown, McpError> =>
       Effect.gen(function*() {
         const id = yield* Ref.updateAndGet(nextId, (n) => n + 1)
         const deferred = yield* Deferred.make<unknown, McpError>()
-        yield* Ref.update(pending, HashMap.set(id, deferred))
-        yield* Queue.offer(outbound, Rpc.encode({ jsonrpc: "2.0", id, method, params }))
-        return yield* Deferred.await(deferred)
+        // Keep the waiter visible until settlement, including on interruption.
+        return yield* Effect.gen(function*() {
+          yield* Ref.update(pending, HashMap.set(id, deferred))
+          yield* enqueue({ jsonrpc: "2.0", id, method, params })
+          return yield* Deferred.await(deferred)
+        }).pipe(Effect.ensuring(Ref.update(pending, HashMap.remove(id))))
       })
 
     const notify = (method: string, params?: unknown): Effect.Effect<void, McpError> =>
-      Effect.asVoid(Queue.offer(outbound, Rpc.encode({ jsonrpc: "2.0", method, params })))
+      enqueue({ jsonrpc: "2.0", method, params })
 
     return { request, notify }
   })
