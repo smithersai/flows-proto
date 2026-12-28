@@ -523,4 +523,125 @@ describe("Graph", () => {
   it("throws the typed flow error for declaration-only graphs", () => {
     expect(() => Graph.build(Flow.make({ name: "declared" }))).toThrow(Flow.FlowError)
   })
+
+  it("sequences every composite continuation after its predecessor", () => {
+    const writes = effect({ writes: ["out/result"], onConflict: "fail" })
+    const writer = () => Node.withEffects(Node.dynamic({}), writes)
+    const flow = Flow.make({ body: writer })
+    const continuations: ReadonlyArray<readonly [string, Node.Any]> = [
+      ["root.then.flow", flow(undefined)],
+      ["root.then.all.item", Node.all({ item: writer() })],
+      ["root.then.map", Node.map(writer(), (value) => value)],
+      ["root.then.andThen", Node.andThen(writer(), writer())]
+    ]
+
+    for (const [id, continuation] of continuations) {
+      const graph = Graph.build(Node.andThen(writer(), continuation))
+
+      expect(Graph.conflicts(graph)).toEqual([])
+      expect(Graph.diagnostics(graph)).toEqual([])
+      expect(Graph.nodes(graph).find((node) => node.id === id)?.dependencies).toContain("root.andThen")
+    }
+  })
+
+  it("keeps key material topological when a lane consumer precedes the merge", () => {
+    const writer = (onConflict: "lane" | "serialize") =>
+      Node.withEffects(Node.dynamic({}), effect({ writes: ["out/result"], onConflict }))
+    const graph = Graph.build(Node.all({
+      x: Node.andThen(writer("lane"), writer("serialize")),
+      c: writer("serialize")
+    }))
+    const order = keyMaterial(graph).map((entry) => entry.nodeId)
+
+    expect(order).toHaveLength(Graph.nodes(graph).length)
+    for (const node of Graph.nodes(graph)) {
+      for (const dependency of node.dependencies) {
+        expect(order.indexOf(dependency)).toBeLessThan(order.indexOf(node.id))
+      }
+    }
+  })
+
+  it("distinguishes Date, Map, and Set values in key material", () => {
+    const read = Flow.make({ input: Schema.Unknown, body: () => Node.succeed("ok") })
+    const inputs = (value: unknown) => Graph.nodes(Graph.build(read(value)))[0]?.keyMaterial.inputs
+    const pairs: ReadonlyArray<readonly [unknown, unknown]> = [
+      [new Date(0), new Date(1)],
+      [new Map([["key", 1]]), new Map([["key", 2]])],
+      [new Set([1]), new Set([2])]
+    ]
+
+    for (const [left, right] of pairs) {
+      expect(keyMaterial(Graph.build(Node.succeed(left)))).not.toEqual(
+        keyMaterial(Graph.build(Node.succeed(right)))
+      )
+      expect(inputs(left)).not.toEqual(inputs(right))
+    }
+  })
+
+  it("records planned references held in Map and Set inputs", () => {
+    const read = Flow.make({ input: Schema.Unknown, body: () => Node.succeed("ok") })
+    const graph = Graph.build(
+      Node.andThen(
+        Node.dynamic<{ readonly a: string; readonly b: string }>({}),
+        (value) => read({ map: new Map([["key", value.a]]), set: new Set([value.b]) })
+      )
+    )
+    const inputs = Graph.nodes(graph).find((node) => node.id === "root.then")?.keyMaterial.inputs
+
+    expect(inputs).toContainEqual({ _tag: "Ref", from: "root.andThen", path: ["a"] })
+    expect(inputs).toContainEqual({ _tag: "Ref", from: "root.andThen", path: ["b"] })
+  })
+
+  it("checks a callee envelope against its call-site effect declaration", () => {
+    const child = Flow.make({
+      effects: effect({ writes: ["other.txt"] }),
+      body: () => Node.dynamic({})
+    })
+    const parent = Flow.make({
+      effects: effect({ writes: ["out/**"] }),
+      body: () => Node.withEffects(child(undefined), effect({ writes: ["out/a"] }))
+    })
+
+    expect(Graph.diagnostics(Graph.build(parent))).toMatchObject([
+      { code: "effect_outside_envelope", paths: ["other.txt"] }
+    ])
+  })
+
+  it("keeps node ids unique when member names contain separators", () => {
+    const graph = Graph.build(Node.all({
+      a: Node.all({ b: Node.succeed(1) }),
+      "a.all.b": Node.succeed(2),
+      "a%2Eall%2Eb": Node.succeed(3)
+    }))
+    const ids = Graph.nodes(graph).map((node) => node.id)
+
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(keyMaterial(graph)).toHaveLength(ids.length)
+  })
+
+  it("rejects iteration of planned values", () => {
+    const builders: ReadonlyArray<(value: ReadonlyArray<string>) => Node.Node<unknown>> = [
+      ([first]) => Node.succeed(first),
+      (value) => Node.succeed([...value]),
+      (value) => {
+        const items: Array<string> = []
+        for (const item of value) items.push(item)
+        return Node.succeed(items)
+      }
+    ]
+
+    for (const builder of builders) {
+      expect(() => Graph.build(Node.andThen(Node.dynamic<ReadonlyArray<string>>({}), builder))).toThrow(
+        Node.NodeBuildError
+      )
+    }
+  })
+
+  it("records planned list elements read by index", () => {
+    const read = Flow.make({ input: Schema.Unknown, body: () => Node.succeed("ok") })
+    const graph = Graph.build(Node.andThen(Node.dynamic<ReadonlyArray<string>>({}), (value) => read(value[0])))
+    const inputs = Graph.nodes(graph).find((node) => node.id === "root.then")?.keyMaterial.inputs
+
+    expect(inputs).toContainEqual({ _tag: "Ref", from: "root.andThen", path: ["0"] })
+  })
 })

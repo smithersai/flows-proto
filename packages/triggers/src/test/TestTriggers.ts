@@ -18,6 +18,9 @@ const key = (triggerId: string, occurrence: number) => `${triggerId}:${occurrenc
 const unknown = (triggerId: string) =>
   new TriggerError({ code: "unknown_trigger", message: `unknown trigger ${triggerId}` })
 
+const latest = (trigger: Registered, occurrence: number): number =>
+  Math.max(trigger.lastFiredAt ?? occurrence, occurrence)
+
 /**
  * Provides an in-memory {@link TriggerStore} for tests: real claim and
  * overlap semantics, no database.
@@ -64,7 +67,7 @@ export const layer: Layer.Layer<TriggerStore> = Layer.effect(TriggerStore)(Effec
         const triggers = new Map(current.triggers)
         const trigger = triggers.get(fire.triggerId)
         if (trigger !== undefined) {
-          triggers.set(fire.triggerId, { ...trigger, lastFiredAt: fire.occurrence })
+          triggers.set(fire.triggerId, { ...trigger, lastFiredAt: latest(trigger, fire.occurrence) })
         }
         if (action === "buffer") {
           pending.set(
@@ -85,7 +88,10 @@ export const layer: Layer.Layer<TriggerStore> = Layer.effect(TriggerStore)(Effec
       Ref.modify(state, (current) => {
         const trigger = current.triggers.get(result.triggerId)
         if (trigger === undefined) return [undefined, current]
-        const triggers = new Map(current.triggers).set(result.triggerId, { ...trigger, lastFiredAt: result.occurrence })
+        const triggers = new Map(current.triggers).set(result.triggerId, {
+          ...trigger,
+          lastFiredAt: latest(trigger, result.occurrence)
+        })
         const active = new Map(current.active)
         if (result.outcome === "launched" && result.runId !== undefined) {
           active.set(result.triggerId, result.runId)

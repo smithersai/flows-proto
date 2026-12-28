@@ -77,8 +77,9 @@ export const defaultRules: ReadonlyArray<Rule> = [
     id: "assignment",
     // Not `\b`: an underscore is a word character, so `\bapi` never fires
     // after `ANTHROPIC_`, which is exactly how env-style dumps leak.
-    pattern: /(?<![A-Za-z0-9])(api[_-]?key|token|secret|password)=[^\s"']+/gi,
-    replace: undefined
+    // The key sits in a lookbehind so only the value is matched and replaced.
+    pattern: /(?<=(?<![A-Za-z0-9])(?:api[_-]?key|token|secret|password)=)[^\s"']+/gi,
+    replace: placeholder
   }
 ]
 
@@ -99,11 +100,7 @@ export const isSensitiveKey = (key: string): boolean => {
 
 const redactString = (value: string, rules: ReadonlyArray<Rule>): string =>
   rules.reduce(
-    (text, rule) =>
-      text.replace(rule.pattern, (match) =>
-        rule.replace === undefined
-          ? `${match.slice(0, match.indexOf("="))}=${placeholder}`
-          : rule.replace),
+    (text, rule) => text.replace(rule.pattern, () => rule.replace ?? placeholder),
     value
   )
 
@@ -124,6 +121,8 @@ export interface Options {
  * Objects and arrays are rebuilt: a field whose name {@link isSensitiveKey}
  * is replaced wholesale, every other string is run through the textual rules,
  * and a cycle is collapsed to `"[Circular]"` so the result always encodes.
+ * An object with a `toJSON` method is redacted in its serialized form, so a
+ * `Date` or `URL` survives as the string `JSON.stringify` would write.
  * Non-string leaves are returned untouched — redacting a number or a boolean
  * would destroy data without protecting anything.
  *
@@ -133,14 +132,14 @@ export interface Options {
  */
 export const redact = (value: unknown, options?: Options): unknown => {
   const rules = options?.rules ?? defaultRules
-  const walk = (node: unknown, ancestors: WeakSet<object>): unknown => {
+  const copy = (node: unknown, ancestors: WeakSet<object>): unknown => {
     if (typeof node === "string") return redactString(node, rules)
     if (node === null || typeof node !== "object") return node
     if (ancestors.has(node)) return "[Circular]"
     ancestors.add(node)
     try {
       if (Array.isArray(node)) {
-        return node.map((element) => walk(element, ancestors))
+        return node.map((element, index) => walk(element, String(index), ancestors))
       }
       // `result[key] = …` routes a literal `__proto__` key through the
       // inherited setter, so the field would silently become the result's
@@ -148,15 +147,30 @@ export const redact = (value: unknown, options?: Options): unknown => {
       // stops being a fixed point. `Object.fromEntries` defines own data
       // properties and has no such hole.
       return Object.fromEntries(
-        Object.entries(node as Record<string, unknown>).map((
-          [key, field]
-        ) => [key, isSensitiveKey(key) ? placeholder : walk(field, ancestors)])
+        Object.entries(node as Record<string, unknown>)
+          // `toJSON` has already run; copying it would make the encoder run it again.
+          .filter(([key, field]) => key !== "toJSON" || typeof field !== "function")
+          .map(([key, field]) => [key, isSensitiveKey(key) ? placeholder : walk(field, key, ancestors)])
       )
     } finally {
       ancestors.delete(node)
     }
   }
-  return walk(value, new WeakSet())
+  // Applies `toJSON` once per value, as `JSON.stringify` does, before copying.
+  const walk = (node: unknown, key: string, ancestors: WeakSet<object>): unknown => {
+    if (node === null || typeof node !== "object" || ancestors.has(node)) return copy(node, ancestors)
+    const toJSON = (node as { readonly toJSON?: unknown }).toJSON
+    if (typeof toJSON !== "function") return copy(node, ancestors)
+    const serialized: unknown = toJSON.call(node, key)
+    if (serialized === node) return copy(node, ancestors)
+    ancestors.add(node)
+    try {
+      return copy(serialized, ancestors)
+    } finally {
+      ancestors.delete(node)
+    }
+  }
+  return walk(value, "", new WeakSet())
 }
 
 /**

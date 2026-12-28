@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import * as SqlTriggerStore from "../src/SqlTriggerStore.ts"
+import * as TestTriggers from "../src/test/TestTriggers.ts"
 import * as TriggerStore from "../src/TriggerStore.ts"
 
 const trigger = {
@@ -96,5 +97,21 @@ describe("TriggerStore", () => {
     expect(result.first).toMatchObject({ claimed: true, action: "fire" })
     expect(result.noLongerActive).toMatchObject({ _tag: "None" })
     expect(result.retried).toMatchObject({ claimed: true, action: "fire" })
+  })
+
+  it("never moves lastFiredAt backwards when an older occurrence completes", async () => {
+    const program = Effect.gen(function*() {
+      const store = yield* TriggerStore.TriggerStore
+      yield* store.register(trigger)
+      yield* store.claimFire({ triggerId: trigger.id, occurrence: 1, overlap: "skip" })
+      yield* store.recordResult({ triggerId: trigger.id, occurrence: 1, outcome: "launched", runId: "run-1" })
+      yield* store.claimFire({ triggerId: trigger.id, occurrence: 2, overlap: "skip" })
+      yield* store.recordResult({ triggerId: trigger.id, occurrence: 1, outcome: "completed", runId: "run-1" })
+      return yield* store.get(trigger.id)
+    })
+    const sql = await Effect.runPromise(program.pipe(Effect.provide(layer)))
+    const memory = await Effect.runPromise(program.pipe(Effect.provide(TestTriggers.layer)))
+    expect(sql).toMatchObject({ _tag: "Some", value: { lastFiredAt: 2 } })
+    expect(memory).toMatchObject({ _tag: "Some", value: { lastFiredAt: 2 } })
   })
 })

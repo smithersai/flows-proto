@@ -11,7 +11,7 @@ import { TriggerError } from "./TriggerError.ts"
 
 /**
  * The occurrences a trigger owes since it last fired, bounded by
- * `maxCatchUp` and by the policy: `skip` owes nothing, `last` owes only the
+ * `maxCatchUp` and by the policy: `none` owes nothing, `one` owes only the
  * most recent, and `all` owes every missed tick.
  *
  * @category computation

@@ -1,4 +1,5 @@
 import * as Control from "@smthrs/control/Control"
+import * as TestDatabase from "@smthrs/database/test/TestDatabase"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -7,6 +8,7 @@ import * as Stream from "effect/Stream"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import * as Scheduler from "../src/Scheduler.ts"
+import * as SqlTriggerStore from "../src/SqlTriggerStore.ts"
 import * as TestTriggers from "../src/test/TestTriggers.ts"
 import type { Trigger } from "../src/Trigger.ts"
 import { TriggerError } from "../src/TriggerError.ts"
@@ -541,5 +543,195 @@ describe("Scheduler", () => {
     expect(runner.starts[0]?.idempotencyKey).toBe(
       `hourly:${new Date(hour).toISOString()}`
     )
+  })
+
+  const sqlLayer = SqlTriggerStore.layer.pipe(Layer.provide(TestDatabase.layer))
+  // SQL writes may settle on real async boundaries that the TestClock does not drive.
+  const settle = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5)))
+  const schedulerFor = (runner: Scheduler.RunnerService) =>
+    Scheduler.make().pipe(Effect.provideService(Scheduler.Runner, runner))
+  const storeFailure = () => new TriggerError({ code: "store", message: "store unavailable" })
+  const parkedRunner = (starts: Array<Scheduler.StartInput>) =>
+    Scheduler.makeRunner({
+      start: (input) => Effect.sync(() => starts.push(input)).pipe(Effect.andThen(Effect.never)),
+      isActive: () => Effect.succeed(false),
+      cancel: () => Effect.void
+    })
+  const failingClaims = (store: TriggerStore.Service, fails: (fire: TriggerStore.ClaimFire) => boolean) =>
+    TriggerStore.TriggerStore.of({
+      ...store,
+      claimFire: (fire) => Effect.suspend(() => fails(fire) ? Effect.fail(storeFailure()) : store.claimFire(fire))
+    })
+
+  it("isolates a failing trigger from the triggers after it", async () => {
+    const runner = runnerFixture()
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* store.register({ ...trigger(), id: "broken", cron: "not cron" })
+            yield* store.register({ ...trigger(), id: "healthy" })
+            yield* TestClock.setTime(hour)
+            const scheduler = yield* schedulerFor(runner.service)
+            const result = yield* Effect.result(scheduler.runOnce)
+            expect(result).toMatchObject({ _tag: "Failure", failure: { code: "invalid_cron" } })
+          })
+        ),
+        []
+      )
+    )
+    expect(runner.starts.map((input) => input.idempotencyKey)).toEqual([
+      `healthy:${new Date(hour).toISOString()}`
+    ])
+  })
+
+  it("keeps a run active when its status cannot be read", async () => {
+    const results: Array<TriggerStore.Result> = []
+    const runner = runnerFixture()
+    let unreadable = 1
+    const flaky = Scheduler.makeRunner({
+      ...runner.service,
+      isActive: (runId) =>
+        Effect.suspend(() => unreadable-- > 0 ? Effect.fail(storeFailure()) : runner.service.isActive(runId))
+    })
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* store.register(trigger())
+            const scheduler = yield* schedulerFor(flaky)
+            for (const now of [hour, 2 * hour]) {
+              yield* TestClock.setTime(now)
+              yield* scheduler.runOnce
+              yield* Effect.yieldNow
+            }
+          })
+        ),
+        results
+      )
+    )
+    expect(runner.starts).toHaveLength(1)
+    expect(results.map((result) => result.outcome)).toEqual(["launched", "skipped"])
+  })
+
+  it("retries an occurrence whose claim failed", async () => {
+    const runner = runnerFixture()
+    let failures = 1
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* store.register(trigger())
+            yield* TestClock.setTime(hour)
+            const scheduler = yield* schedulerFor(runner.service).pipe(
+              Effect.provideService(TriggerStore.TriggerStore, failingClaims(store, () => failures-- > 0))
+            )
+            expect(yield* Effect.result(scheduler.runOnce)).toMatchObject({ _tag: "Failure" })
+            yield* scheduler.runOnce
+          })
+        ),
+        []
+      )
+    )
+    expect(runner.starts).toHaveLength(1)
+  })
+
+  it("reclaims an abandoned occurrence once its lease expires", async () => {
+    const runner = runnerFixture()
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function*() {
+          const store = yield* TriggerStore.TriggerStore
+          yield* store.register(trigger())
+          yield* TestClock.setTime(hour)
+          yield* store.claimFire({ triggerId: "hourly", occurrence: hour, overlap: "skip" })
+          const scheduler = yield* schedulerFor(runner.service)
+          yield* scheduler.runOnce
+          expect(runner.starts).toHaveLength(0)
+          yield* TestClock.setTime(hour + SqlTriggerStore.reservationLeaseMs + 1)
+          yield* scheduler.runOnce
+          yield* settle
+        })
+      ).pipe(Effect.provide(sqlLayer), Effect.provide(TestClock.layer()))
+    )
+    expect(runner.starts).toHaveLength(1)
+  })
+
+  it("holds the reservation of a launch that outlives the lease", async () => {
+    const starts: Array<Scheduler.StartInput> = []
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function*() {
+          const store = yield* TriggerStore.TriggerStore
+          yield* store.register(trigger())
+          yield* TestClock.setTime(hour)
+          const scheduler = yield* schedulerFor(parkedRunner(starts))
+          yield* scheduler.runOnce
+          yield* settle
+          for (let minute = 0; minute < 60; minute++) {
+            yield* TestClock.adjust("1 minute")
+            yield* settle
+          }
+          yield* scheduler.runOnce
+          yield* settle
+        })
+      ).pipe(Effect.provide(sqlLayer), Effect.provide(TestClock.layer()))
+    )
+    expect(starts).toHaveLength(1)
+  })
+
+  it("does not clear a reservation held by another scheduler", async () => {
+    const starts: Array<Scheduler.StartInput> = []
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* store.register(trigger())
+            yield* TestClock.setTime(hour)
+            const first = yield* schedulerFor(parkedRunner(starts))
+            const second = yield* schedulerFor(parkedRunner(starts))
+            yield* first.runOnce
+            yield* second.runOnce
+            yield* second.runOnce
+            yield* TestClock.setTime(2 * hour)
+            yield* second.runOnce
+          })
+        ),
+        []
+      )
+    )
+    expect(starts).toHaveLength(1)
+  })
+
+  it("restores a buffered occurrence when resuming it fails", async () => {
+    const runner = runnerFixture()
+    let failures = 1
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* seed(store, trigger("buffer-one", "one"), runner)
+            yield* TestClock.setTime(hour)
+            const scheduler = yield* schedulerFor(runner.service).pipe(
+              Effect.provideService(
+                TriggerStore.TriggerStore,
+                failingClaims(store, (fire) => fire.resumeBuffered === true && failures-- > 0)
+              )
+            )
+            yield* scheduler.runOnce
+            runner.active.delete("seed")
+            expect(yield* Effect.result(scheduler.runOnce)).toMatchObject({ _tag: "Failure" })
+            yield* scheduler.runOnce
+          })
+        ),
+        []
+      )
+    )
+    expect(runner.starts).toHaveLength(1)
   })
 })

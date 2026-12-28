@@ -181,7 +181,8 @@ export const make: Effect.Effect<
           if (action === "skip") {
             yield* sql`UPDATE flows_trigger_fires SET outcome = 'skipped'
             WHERE trigger_id = ${fire.triggerId} AND occurrence_at_ms = ${fire.occurrence}`
-            yield* sql`UPDATE flows_triggers SET last_fired_at_ms = ${fire.occurrence}
+            yield* sql`UPDATE flows_triggers
+            SET last_fired_at_ms = MAX(COALESCE(last_fired_at_ms, ${fire.occurrence}), ${fire.occurrence})
             WHERE trigger_id = ${fire.triggerId}`
             return { claimed: true as const, action }
           }
@@ -189,7 +190,7 @@ export const make: Effect.Effect<
             yield* sql`UPDATE flows_trigger_fires SET outcome = 'buffered'
             WHERE trigger_id = ${fire.triggerId} AND occurrence_at_ms = ${fire.occurrence}`
             yield* sql`UPDATE flows_triggers
-            SET last_fired_at_ms = ${fire.occurrence},
+            SET last_fired_at_ms = MAX(COALESCE(last_fired_at_ms, ${fire.occurrence}), ${fire.occurrence}),
               pending_at_ms = CASE
                 WHEN pending_at_ms IS NULL OR pending_at_ms < ${fire.occurrence}
                   THEN ${fire.occurrence}
@@ -216,7 +217,9 @@ export const make: Effect.Effect<
             WHERE trigger_id = ${result.triggerId} AND occurrence_at_ms = ${result.occurrence}`
           if (result.outcome === "launched") {
             yield* sql`UPDATE flows_triggers
-              SET last_fired_at_ms = ${result.occurrence}, active_run_id = ${result.runId ?? null},
+              SET last_fired_at_ms = MAX(COALESCE(last_fired_at_ms, ${result.occurrence}), ${result.occurrence}), active_run_id = ${
+              result.runId ?? null
+            },
                 active_claimed_at_ms = NULL
               WHERE trigger_id = ${result.triggerId}`
             return
@@ -227,7 +230,7 @@ export const make: Effect.Effect<
             result.outcome === "superseded"
           ) {
             yield* sql`UPDATE flows_triggers
-              SET last_fired_at_ms = ${result.occurrence},
+              SET last_fired_at_ms = MAX(COALESCE(last_fired_at_ms, ${result.occurrence}), ${result.occurrence}),
                 active_run_id = CASE
                   WHEN ${result.runId ?? null} IS NULL OR active_run_id = ${result.runId ?? null}
                     THEN NULL
@@ -242,7 +245,7 @@ export const make: Effect.Effect<
             return
           }
           yield* sql`UPDATE flows_triggers
-            SET last_fired_at_ms = ${result.occurrence},
+            SET last_fired_at_ms = MAX(COALESCE(last_fired_at_ms, ${result.occurrence}), ${result.occurrence}),
               active_run_id = CASE
                 WHEN active_run_id = ${`trigger-reservation:${result.triggerId}:${result.occurrence}`} THEN NULL
                 ELSE active_run_id
@@ -295,7 +298,14 @@ export const make: Effect.Effect<
       write(sql`UPDATE flows_triggers SET active_run_id = NULL, active_claimed_at_ms = NULL
         WHERE trigger_id = ${triggerId} AND active_run_id = ${runId}`).pipe(
         Effect.asVoid
-      )
+      ),
+    renewReservation: (fire) =>
+      Effect.gen(function*() {
+        const now = yield* Clock.currentTimeMillis
+        yield* write(sql`UPDATE flows_triggers SET active_claimed_at_ms = ${now}
+        WHERE trigger_id = ${fire.triggerId}
+          AND active_run_id = ${`trigger-reservation:${fire.triggerId}:${fire.occurrence}`}`)
+      })
   }
 })
 

@@ -550,6 +550,17 @@ export const layer = (
         )
       })
 
+      /** Redacts and encodes a value; a throwing `toJSON` is an invalid event. */
+      const encodeRedacted = (value: unknown, field: string): Result.Result<string, JournalError> => {
+        let redacted: unknown
+        try {
+          redacted = redact(value)
+        } catch (cause) {
+          return Result.fail(error("invalid_event", `${field} must be JSON-serializable`, cause))
+        }
+        return encodeJson(redacted, field)
+      }
+
       const prepare = (input: Input, emittedAtMs: number): Result.Result<Prepared, JournalError> =>
         Result.gen(function*() {
           if (state.status !== "open") {
@@ -577,8 +588,8 @@ export const layer = (
           // through, so no write path can bypass it (issue #46).
           return {
             validated,
-            payloadJson: yield* encodeJson(redact(validated.payload), "payload"),
-            metaJson: yield* encodeJson(redact(validated.meta ?? null), "meta")
+            payloadJson: yield* encodeRedacted(validated.payload, "payload"),
+            metaJson: yield* encodeRedacted(validated.meta ?? null, "meta")
           }
         })
 

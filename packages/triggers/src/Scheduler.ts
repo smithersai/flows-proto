@@ -255,6 +255,12 @@ interface Active {
 const idempotencyKey = (triggerId: string, occurrence: number): string =>
   `${triggerId}:${new Date(occurrence).toISOString()}`
 
+const reservationId = (triggerId: string, occurrence: number): string =>
+  `trigger-reservation:${triggerId}:${occurrence}`
+
+// Comfortably inside the SQL store's five-minute reservation lease.
+const reservationRenewalInterval = "1 minute"
+
 /**
  * Constructs a scheduler service in the current Scope.
  *
@@ -270,6 +276,7 @@ export const make = (
     const store = yield* TriggerStore
     const active = yield* Ref.make<ReadonlyMap<string, Active>>(new Map())
     const observedAt = yield* Ref.make<ReadonlyMap<string, number>>(new Map())
+    const reserved = yield* Ref.make<ReadonlyMap<string, number>>(new Map())
     const semaphore = yield* Semaphore.make(1)
     const runPollInterval = yield* duration(options.runPollInterval ?? "1 second", "runPollInterval")
 
@@ -279,6 +286,18 @@ export const make = (
         if (entry?.occurrence !== occurrence) return current
         const next = new Map(current)
         next.delete(triggerId)
+        return next
+      })
+
+    const markObserved = (triggerId: string, at: number): Effect.Effect<void> =>
+      Ref.update(observedAt, (current) => new Map(current).set(triggerId, at))
+
+    const setReserved = (triggerId: string, occurrence: number, isReserved: boolean): Effect.Effect<void> =>
+      Ref.update(reserved, (current) => {
+        if (!isReserved && current.get(triggerId) !== occurrence) return current
+        const next = new Map(current)
+        if (isReserved) next.set(triggerId, occurrence)
+        else next.delete(triggerId)
         return next
       })
 
@@ -301,16 +320,16 @@ export const make = (
         }
         const stored = yield* store.activeRun(trigger.id)
         if (Option.isNone(stored)) return undefined
-        const running = stored.value.startsWith("trigger-reservation:")
-          ? true
-          : yield* runner.isActive(stored.value)
-        if (!running) {
-          yield* store.clearActive(trigger.id, stored.value)
-          return undefined
-        }
         const recovered: Active = {
           occurrence: trigger.lastFiredAt ?? Number.NEGATIVE_INFINITY,
           runId: stored.value
+        }
+        // A reservation is not a run id: only its lease in the store can end it, so
+        // it is neither cached here nor looked up through the runner.
+        if (stored.value.startsWith("trigger-reservation:")) return recovered
+        if (!(yield* runner.isActive(stored.value))) {
+          yield* store.clearActive(trigger.id, stored.value)
+          return undefined
         }
         yield* Ref.update(active, (current) => new Map(current).set(trigger.id, recovered))
         return recovered
@@ -337,6 +356,18 @@ export const make = (
       Effect.gen(function*() {
         let runId: string | undefined
         const lifecycle = Effect.gen(function*() {
+          const renew = store.renewReservation?.({ triggerId: trigger.id, occurrence })
+          if (renew !== undefined) {
+            // Approval can park a launch past the lease, so renew until it has a run id.
+            yield* Effect.forkScoped(
+              Effect.gen(function*() {
+                while (runId === undefined) {
+                  yield* Effect.sleep(reservationRenewalInterval)
+                  yield* renew.pipe(Effect.ignore)
+                }
+              })
+            )
+          }
           runId = yield* runner.start({
             flowId: trigger.flowId,
             input: trigger.input,
@@ -353,7 +384,14 @@ export const make = (
             outcome: "launched",
             runId
           })
-          while (yield* runner.isActive(runId)) {
+          // An unreadable status says nothing about the run, so it stays active until known.
+          while (
+            yield* runner.isActive(runId).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(`could not read the status of run ${runId}: ${error.message}`).pipe(Effect.as(true))
+              )
+            )
+          ) {
             yield* Effect.sleep(runPollInterval)
           }
           yield* store.recordResult({
@@ -462,9 +500,21 @@ export const make = (
       trigger: Registered,
       occurrence: number
     ): Effect.Effect<void, TriggerError> =>
-      store.claimFire({ triggerId: trigger.id, occurrence, overlap: trigger.overlap }).pipe(
-        Effect.flatMap((claim) => claim.claimed ? dispatchClaimed(trigger, occurrence, claim) : Effect.void)
-      )
+      Effect.gen(function*() {
+        const claim = yield* store.claimFire({ triggerId: trigger.id, occurrence, overlap: trigger.overlap })
+        if (claim.claimed) {
+          yield* dispatchClaimed(trigger, occurrence, claim)
+          yield* setReserved(trigger.id, occurrence, false)
+          return
+        }
+        // Another owner may hold this occurrence on a lease that can still expire, so keep it eligible.
+        const stored = yield* store.activeRun(trigger.id)
+        yield* setReserved(
+          trigger.id,
+          occurrence,
+          Option.isSome(stored) && stored.value === reservationId(trigger.id, occurrence)
+        )
+      })
 
     const dueOccurrences = (
       trigger: Registered,
@@ -496,10 +546,7 @@ export const make = (
           cron
         )
         return [...backlog, current].map((occurrence) => occurrence.getTime())
-      }).pipe(
-        // A failed catch-up calculation must leave the backlog visible on the next poll.
-        Effect.tap(() => Ref.update(observedAt, (current) => new Map(current).set(trigger.id, now)))
-      )
+      })
 
     const processTrigger = (
       trigger: Registered,
@@ -510,21 +557,27 @@ export const make = (
         if (running === undefined) {
           const pending = yield* store.takePending(trigger.id)
           if (Option.isSome(pending)) {
-            const claim = yield* store.claimFire({
-              triggerId: trigger.id,
-              occurrence: pending.value,
-              overlap: trigger.overlap,
-              resumeBuffered: true
-            })
+            const fire = { triggerId: trigger.id, occurrence: pending.value }
+            const claim = yield* store.claimFire({ ...fire, overlap: trigger.overlap, resumeBuffered: true }).pipe(
+              // takePending already consumed the occurrence, so a failed claim must put it back.
+              Effect.onError(() => store.setPending(fire).pipe(Effect.ignore))
+            )
             if (claim.claimed) yield* dispatchClaimed(trigger, pending.value, claim)
           }
         }
+        const held = (yield* Ref.get(reserved)).get(trigger.id)
+        if (held !== undefined) yield* claimAndDispatch(trigger, held)
         const occurrences = yield* dueOccurrences(trigger, now)
         yield* Effect.forEach(
           occurrences,
-          (occurrence) => claimAndDispatch(trigger, occurrence),
+          (occurrence) =>
+            claimAndDispatch(trigger, occurrence).pipe(
+              Effect.andThen(markObserved(trigger.id, occurrence))
+            ),
           { discard: true }
         )
+        // Reached only when every claim settled, so a failed poll leaves the rest eligible.
+        yield* markObserved(trigger.id, now)
       })
 
     const runOnce = semaphore.withPermits(1)(

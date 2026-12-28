@@ -303,7 +303,7 @@ const plannedInputRefs = (
   if (seen.has(value)) return []
   seen.add(value)
   const refs: Array<KeyMaterial.InputRef> = []
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) || value instanceof Map || value instanceof Set) {
     for (const item of value) refs.push(...plannedInputRefs(item, seen))
   } else {
     for (const key of Object.keys(value).sort()) {
@@ -350,8 +350,17 @@ const reflection = (value: unknown, seen: Set<object> = new Set()): unknown => {
   }
   if (Schema.isSchema(value)) return schemaIdentity(value)
   if (typeof value === "function") return { _tag: "Function" }
+  if (value instanceof Date) return { _tag: "Date", value: String(value.getTime()) }
   if (seen.has(value)) return { _tag: "Circular" }
   seen.add(value)
+  if (value instanceof Map || value instanceof Set) {
+    const result = {
+      _tag: value instanceof Map ? "Map" : "Set",
+      entries: [...value].map((item) => reflection(item, seen))
+    }
+    seen.delete(value)
+    return result
+  }
   if (Array.isArray(value)) {
     const result = value.map((item) => reflection(item, seen))
     seen.delete(value)

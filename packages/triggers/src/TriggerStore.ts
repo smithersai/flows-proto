@@ -99,6 +99,12 @@ export interface Service {
   readonly takePending: (triggerId: string) => Effect.Effect<Option.Option<number>, TriggerError>
   readonly activeRun: (triggerId: string) => Effect.Effect<Option.Option<string>, TriggerError>
   readonly clearActive: (triggerId: string, runId: string) => Effect.Effect<void, TriggerError>
+  /**
+   * Extends the lease on an occurrence whose launch is still in progress, and
+   * does nothing once the reservation is gone. The scheduler repeats the
+   * effect until the launch settles. A store without leases omits it.
+   */
+  readonly renewReservation?: ((fire: Fire) => Effect.Effect<void, TriggerError>) | undefined
 }
 
 /**
