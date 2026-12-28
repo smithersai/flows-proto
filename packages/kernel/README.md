@@ -15,6 +15,14 @@ around them.
 pnpm add @smthrs/kernel
 ```
 
+If your tests import `runHostContract` from `@smthrs/kernel/test/contract`,
+install both test peers. Applications that use only the kernel runtime can
+skip this step.
+
+```sh
+pnpm add -D @effect/vitest@4.0.0-rc.108 vitest@4.1.9
+```
+
 ## Public API
 
 The root exports these namespaces. Every module that lives in this package is
