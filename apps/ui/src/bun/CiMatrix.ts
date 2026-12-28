@@ -12,7 +12,7 @@ const scalar = (value: string): string => value.trim().replace(/^['"]|['"]$/g, "
 
 export const parseWorkflowYaml = (path: string, yaml: string, source: CiWorkflow["source"] = "on-disk"): CiWorkflow => {
   const lines = yaml.split(/\r?\n/)
-  const workflowName = scalar(/^name:\s*(.+)$/.exec(yaml)?.[1] ?? basename(path).replace(/\.ya?ml$/, ""))
+  const workflowName = scalar(/^name:[ \t]*(\S.*)$/m.exec(yaml)?.[1] ?? basename(path).replace(/\.ya?ml$/, ""))
   const jobs: Array<CiWorkflow["jobs"][number]> = []
   let inJobs = false
   let current: CiWorkflow["jobs"][number] | undefined
@@ -20,6 +20,8 @@ export const parseWorkflowYaml = (path: string, yaml: string, source: CiWorkflow
   let matrixIndent = -1
   let blockAxis: string | undefined
   for (const line of lines) {
+    // Blank lines and column-0 comments do not close a YAML block.
+    if (line.trim() === "" || line.startsWith("#")) continue
     const indent = line.match(/^\s*/)?.[0].length ?? 0
     if (indent === 0) {
       inJobs = line.trim() === "jobs:"

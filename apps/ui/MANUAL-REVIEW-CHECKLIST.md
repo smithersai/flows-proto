@@ -24,6 +24,11 @@ you tested. A row you could not reach is a finding, not a blank.
 
 ## §0 Before you start
 
+Script gap: `apps/ui/package.json` does not define `checklist`, `web`,
+`serve:local` or `build:canary`, which this document names. Until each script
+is restored or its replacement is named here, record a row that cannot be
+reached without it as not-reachable.
+
 - [x] **0.1** RESOLVED 2026-08-19. The canary served a pre-rename bundle
       (`assets/index-Dwyun-Xv.js`, `data-flow` absent) until it was redeployed;
       it now serves `assets/index-BHHXuMoZ.js` with 40 `data-flow` attributes,

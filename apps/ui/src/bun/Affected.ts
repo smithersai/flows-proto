@@ -34,7 +34,7 @@ export const declarationInputs = async (repo: string, files: ReadonlyArray<strin
     if (source === undefined) continue
     const packageDir = posix.dirname(file) === "." ? "" : posix.dirname(file)
     const definitions = new Map<string, string>()
-    const starts = [...source.matchAll(/^const\s+([A-Za-z_$][\w$]*)\s*=/gm)]
+    const starts = [...source.matchAll(/^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=/gm)]
     for (let index = 0; index < starts.length; index++) {
       const match = starts[index]!
       definitions.set(match[1]!, source.slice(match.index!, starts[index + 1]?.index ?? source.length))
@@ -76,7 +76,11 @@ const globRegex = (pattern: string): RegExp => {
   for (let i = 0; i < pattern.length; i++) {
     const char = pattern[i]!
     if (char === "*") {
-      if (pattern[i + 1] === "*") { value += ".*"; i++ } else value += "[^/]*"
+      if (pattern[i + 1] === "*") {
+        // A whole `**/` segment matches zero or more directories.
+        if (pattern[i + 2] === "/" && (i === 0 || pattern[i - 1] === "/")) { value += "(?:.*/)?"; i += 2 }
+        else { value += ".*"; i++ }
+      } else value += "[^/]*"
     } else if (char === "?") value += "[^/]"
     else value += char.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
   }
@@ -121,20 +125,19 @@ const git = async (repo: string, args: ReadonlyArray<string>): Promise<string> =
   const child = Bun.spawn(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" })
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
   if (code !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr.trim()}`)
-  return stdout.trim()
+  return stdout
 }
 
 export const changedFiles = async (repo: string): Promise<{ readonly base: string; readonly files: Array<string> }> => {
-  const [base, status, diff] = await Promise.all([
+  // `-z` keeps paths verbatim; `--no-renames` reports both sides of a rename.
+  const [head, status, diff] = await Promise.all([
     git(repo, ["rev-parse", "HEAD"]),
-    git(repo, ["status", "--porcelain=v1", "--untracked-files=all"]),
-    git(repo, ["diff", "--name-only", "HEAD"])
+    git(repo, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]),
+    git(repo, ["diff", "--name-only", "-z", "--no-renames", "HEAD"])
   ])
-  const files = new Set(diff.split(/\r?\n/).filter(Boolean))
-  for (const line of status.split(/\r?\n/)) {
-    if (line.length < 4) continue
-    const path = line.slice(3).trim()
-    files.add(path.includes(" -> ") ? path.split(" -> ").pop()! : path)
+  const files = new Set(diff.split("\0").filter(Boolean))
+  for (const record of status.split("\0")) {
+    if (record.length > 3) files.add(record.slice(3))
   }
-  return { base, files: [...files] }
+  return { base: head.trim(), files: [...files] }
 }

@@ -76,16 +76,16 @@ export const inspectLocalRepository = async (
     return permissionError(accessMode)
   }
 
-  const rootResult = await git(selectedDirectory, ["rev-parse", "--show-toplevel"])
-  if (rootResult.exitCode !== 0 || rootResult.stdout === "") {
-    return {
-      status: "error",
-      code: "not-a-repository",
-      message: "That folder is not inside a Git repository."
-    }
-  }
-
   try {
+    const rootResult = await git(selectedDirectory, ["rev-parse", "--show-toplevel"])
+    if (rootResult.exitCode !== 0 || rootResult.stdout === "") {
+      return {
+        status: "error",
+        code: "not-a-repository",
+        message: "That folder is not inside a Git repository."
+      }
+    }
+
     const root = await realpath(rootResult.stdout)
     await access(root, accessMode === "read-write" ? constants.R_OK | constants.W_OK : constants.R_OK)
     const [head, branch, remoteUrl] = await Promise.all([
