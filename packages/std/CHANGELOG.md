@@ -4,7 +4,7 @@
 
 ### Added
 
-- Added a `test` flow bound to the repository's declared runner (`TestRunner`): it answers `{passed, failed[ids], parsed, tail}` read from the runner's own report — pytest, unittest and TAP are recognised — instead of twenty kilobytes of stdout, and `against: "base"` runs the same selection again on the pristine base commit in a detached worktree so `introduced`, `preexisting` and `fixed` come back from one call. The base is the engine's `refs/flows/capture-base`, then HEAD.
+- Added a `test` flow bound to the repository's declared runner (`TestRunner`). It reads `{passed, failed[ids], parsed, tail}` from pytest, unittest and TAP reports. With `against: "base"`, it repeats the selection in a detached worktree at `refs/flows/capture-base` or HEAD and returns both outcomes. It includes `introduced`, `preexisting` and `fixed` only when both reports were parsed and neither run has an `invalidProbe`.
 - Added a `Container` transport service, and `script`/`interpreter`/`args`/`stdin`/`container` inputs to `bash`. A script reaches its interpreter on standard input as data, so no caller composes `docker exec c bash -lc '…heredoc…'` again; the argv for a container is built by the injected transport, and a host with none refuses the call by saying so.
 - Added the enclosing definition to every returned `grep` hit where the file's shape says so plainly, so a read window is computed rather than guessed; `symbols: false` turns it off.
 - Added `startLine`/`endLine`/`expect` anchoring to `edit`, so an edit can target the span a prior `read` or `grep` hit reported instead of retyping it.

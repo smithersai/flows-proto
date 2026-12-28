@@ -100,7 +100,9 @@ export const Outcome = Schema.Struct({
 })
 
 /**
- * Output schema for the test flow.
+ * Output schema for the test flow. The failure lists `introduced`,
+ * `preexisting` and `fixed` appear only when both reports were parsed
+ * and neither run was flagged as an invalid probe.
  *
  * @category schemas
  * @since 0.1.0
@@ -326,10 +328,9 @@ export const run = Effect.fn("TestRun.run")(function*(
       }),
     () => Effect.ignore(git(root, ["worktree", "remove", "--force", scratch]))
   )
-  const difference = TestReport.attribute(current.failed, outcome.failed)
-  return {
-    ...current,
-    base: { ...outcome, ref: base.ref, commit: base.commit },
-    ...difference
+  const result = { ...current, base: { ...outcome, ref: base.ref, commit: base.commit } }
+  if (!current.parsed || !outcome.parsed || current.invalidProbe !== undefined || outcome.invalidProbe !== undefined) {
+    return result
   }
+  return { ...result, ...TestReport.attribute(current.failed, outcome.failed) }
 })

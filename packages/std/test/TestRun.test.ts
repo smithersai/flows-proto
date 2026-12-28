@@ -137,6 +137,50 @@ describe("TestRun", () => {
     expect(lines[4]).toBe(`git -C /repo worktree remove --force /repo/${TestRun.scratchDirectory}`)
   })
 
+  for (const side of ["workspace", "base"]) {
+    for (
+      const { reason, response, expected } of [
+        {
+          reason: "crashes",
+          response: { stderr: "Segmentation fault\n", exitCode: 139 },
+          expected: { parsed: false, failed: [] }
+        },
+        {
+          reason: "reports a collection error from an invalid probe",
+          response: { stderr: "ERROR tests/b.py\nModuleNotFoundError: No module named 'helper'\n", exitCode: 2 },
+          expected: { parsed: true, failed: ["tests/b.py"], invalidProbe: { reason: "unknown-module" } }
+        }
+      ]
+    ) {
+      it(`keeps both outcomes without attributing failures when the ${side} runner ${reason}`, async () => {
+        const failure = { stdout: "FAILED tests/a.py::test_a - boom\n1 failed\n", exitCode: 1 }
+        const result = await execute(Effect.provide(
+          TestRun.run({ against: "base" }),
+          Layer.merge(
+            host([], [
+              ["rev-parse", { stdout: "abc123\n" }],
+              ["worktree add", {}],
+              ["worktree remove", {}],
+              [TestRun.scratchDirectory, side === "base" ? response : failure],
+              ["pytest", side === "workspace" ? response : failure]
+            ]),
+            runner
+          )
+        ))
+        expect(result.base).toMatchObject({ ref: TestRunner.captureBase, commit: "abc123" })
+        expect(side === "base" ? result.base : result).toMatchObject({
+          ...expected,
+          exitCode: response.exitCode,
+          tail: response.stderr
+        })
+        expect(side === "base" ? result : result.base).toMatchObject({ parsed: true, failed: ["tests/a.py::test_a"] })
+        for (const key of ["introduced", "preexisting", "fixed"]) {
+          expect(Object.hasOwn(result, key)).toBe(false)
+        }
+      })
+    }
+  }
+
   it("falls back from the capture base to HEAD, and says which it used", async () => {
     const spawns: Array<ReadonlyArray<string>> = []
     const result = await execute(Effect.provide(
@@ -152,6 +196,7 @@ describe("TestRun", () => {
     ))
     expect(result.base?.ref).toBe("HEAD")
     expect(result.base?.commit).toBe("deadbee")
+    expect(result).toMatchObject({ introduced: [], preexisting: [], fixed: [] })
   })
 
   it("refuses a baseline it cannot anchor rather than comparing against the wrong tree", async () => {
