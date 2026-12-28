@@ -7,6 +7,8 @@
  */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
 import { describe, expect, it } from "@effect/vitest"
+import * as SeatResolver from "@smthrs/agent/SeatResolver"
+import * as Model from "@smthrs/model/Model"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -70,6 +72,33 @@ describe("layer inputs", () => {
     expect(
       layerFor({ agent: defineAgent({ seat: "s", system: [] }), sandbox, tools: defineTools([]), seats, crypto })
     ).toBeDefined()
+  })
+
+  it("keeps the provider context window and defaults only an omitted budget", async () => {
+    const model = Model.makeNoop()
+    const route = { prepare: () => Effect.die("unused") }
+    const host = layerFor({
+      agent,
+      sandbox: defineSandbox({ limits: { heapBytes: 1024, interruptChecks: 10, wallClockMs: 5 } }),
+      tools: defineTools([]),
+      crypto: NodeCrypto.layer,
+      seats: {
+        resolve: (id) => {
+          if (id === "default") return Effect.succeed({ model, route })
+          return Effect.succeed({ model, route, contextWindowTokens: Number(id) })
+        }
+      }
+    })
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const resolver = yield* SeatResolver.SeatResolver
+        expect((yield* resolver.resolve("8192")).contextWindowTokens).toBe(8_192)
+        expect((yield* resolver.resolve("default")).contextWindowTokens).toBe(200_000)
+        for (const id of ["0", "1.5", "invalid"]) {
+          expect((yield* Effect.flip(resolver.resolve(id))).seat).toBe(id)
+        }
+      }).pipe(Effect.provide(host))
+    )
   })
 
   it("shows a cell an empty catalog", async () => {

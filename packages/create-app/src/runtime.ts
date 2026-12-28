@@ -90,7 +90,12 @@ export const materializeFlow = (id: string, spec: AnyFlowSpec, agent: AgentSpec)
 export interface SeatProvider {
   readonly resolve: (
     seatId: string
-  ) => Effect.Effect<{ readonly model: Model.Model; readonly route: Seat.Seat["route"] }, Seat.SeatUnresolved>
+  ) => Effect.Effect<{
+    readonly model: Model.Model
+    readonly route: Seat.Seat["route"]
+    /** Positive token budget for compaction. Defaults to 200,000 when omitted. */
+    readonly contextWindowTokens?: number
+  }, Seat.SeatUnresolved>
 }
 
 /**
@@ -161,9 +166,15 @@ export const layerFor = (options: LayerOptions) => {
   const seats = SeatResolver.layer({
     resolve: (id) =>
       options.seats.resolve(id).pipe(
-        Effect.map(({ model, route }) =>
-          Seat.make({ id, model, route, contextWindowTokens: defaultContextWindowTokens })
-        )
+        Effect.flatMap(({ model, route, contextWindowTokens = defaultContextWindowTokens }) => {
+          if (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0) {
+            return Effect.fail(new Seat.SeatUnresolved({
+              seat: id,
+              message: "contextWindowTokens must be a positive integer"
+            }))
+          }
+          return Effect.succeed(Seat.make({ id, model, route, contextWindowTokens }))
+        })
       )
   })
   return Layer.mergeAll(host, seats, Agent.layer).pipe(
