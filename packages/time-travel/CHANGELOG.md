@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Rewind now rolls back each handler receipt once when a workspace snapshot
+  or restore fails and records any cleanup failure in the audit.
 - Kept fork history separate from the original run's children, checked live
   spawning ancestors, and limited attempt results to the fork frame.
 - Preserved live history on SQL archive collisions and removed stale

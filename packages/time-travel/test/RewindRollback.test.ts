@@ -293,6 +293,94 @@ describe("Rewind rollback parity row 4", () => {
 
 describe("Rewind protocol fault matrix", () => {
   for (
+    const { fault, cleanup } of [
+      { fault: "snapshot", cleanup: "ok" },
+      { fault: "restore", cleanup: "ok" },
+      { fault: "snapshot", cleanup: "handler failure" },
+      { fault: "restore", cleanup: "workspace failure" }
+    ] as const
+  ) {
+    it.effect(`rolls back each receipt once on jj ${fault} failure (cleanup: ${cleanup})`, () =>
+      Effect.gen(function*() {
+        const initialRecords = [
+          ...records(),
+          stored(3, EffectBoundary.eventType, { version: 1, effect: crossed("later", "send", "irreversible") })
+        ]
+        const store = MemoryTimeTravelStore.make({
+          records: initialRecords,
+          snapshots: [{ runId: "run", frame, changeId: "target" }]
+        })
+        const runs = makeRuns(runRow())
+        const calls: Array<string> = []
+        const registry = yield* EffectHandlerRegistry.make([{
+          kind: "send",
+          tier: "irreversible",
+          requiresIdempotencyKey: false,
+          residue: () => "message residue",
+          revert: (effect) =>
+            Effect.sync(() => {
+              calls.push(`revert:${effect.id}`)
+              return effect.id
+            }),
+          rollback: (_effect, receipt) =>
+            Effect.gen(function*() {
+              calls.push(`rollback:${receipt}`)
+              if (cleanup === "handler failure" && receipt === "send") {
+                return yield* Effect.fail(error("compensation_failed", "provider rollback failed"))
+              }
+            })
+        }])
+        const jj = Jj.makeNoop({
+          snapshot: () =>
+            Effect.gen(function*() {
+              calls.push("snapshot")
+              if (fault === "snapshot") {
+                return yield* Effect.fail(Jj.jjError({ code: "not_installed", method: "snapshot" }))
+              }
+              return { changeId: "current" }
+            }),
+          restore: (changeId) =>
+            Effect.gen(function*() {
+              calls.push(`restore:${changeId}`)
+              if (changeId === "target" || cleanup === "workspace failure") {
+                return yield* Effect.fail(Jj.jjError({ code: "conflict", method: "restore" }))
+              }
+            })
+        })
+
+        const failure = yield* Effect.flip(
+          provide(Rewind.rewind({ runId: "run", frame, owner, auditId: "audit-jj" }), { store, runs, jj, registry })
+        )
+
+        expect(calls).toEqual([
+          "revert:later",
+          "revert:send",
+          "snapshot",
+          ...(fault === "restore" ? ["restore:target", "restore:current"] : []),
+          "rollback:send",
+          "rollback:later"
+        ])
+        expect(failure.code).toBe("compensation_failed")
+        expect(failure.message).toContain(
+          fault === "snapshot" ? "could not snapshot current jj state" : "could not restore jj state target"
+        )
+        if (cleanup !== "ok") {
+          expect(failure.message).toContain("rollback failed")
+          expect(failure.cause).toMatchObject({ rewind: expect.anything(), rollback: expect.anything() })
+        }
+        expect(runs.state()).toEqual(runRow())
+        expect(store.state().records).toEqual(initialRecords)
+        expect(store.state().archived).toEqual([])
+        expect(store.state().receipts).toEqual([])
+        expect(store.state().audits).toMatchObject([{
+          id: "audit-jj",
+          status: "failed",
+          detail: { phase: cleanup === "ok" ? "rolled_back" : "terminal_failure", failure: failure.message }
+        }])
+      }))
+  }
+
+  for (
     const scenario of [
       { failAt: "writeAudit", auditStatus: undefined },
       { failAt: "updateAudit", auditStatus: "in_progress" },

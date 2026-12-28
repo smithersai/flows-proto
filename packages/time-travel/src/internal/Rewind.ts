@@ -646,7 +646,13 @@ export const rewind = (
               compensation = { handlerReceipts }
               yield* runHook(options, "compensate-effects")
 
-              compensation = yield* Compensation.restoreWorkspace(plan, handlerReceipts)
+              // Capture the original pointer before jj can mutate the workspace.
+              // The protocol's single rollback handles both jj and the receipts.
+              yield* Compensation.restoreWorkspace(plan, handlerReceipts, {
+                recordWorkspace: (workspace) => {
+                  compensation = { handlerReceipts, workspace }
+                }
+              })
               yield* runHook(options, "restore-workspace")
               detail = {
                 ...detail,
