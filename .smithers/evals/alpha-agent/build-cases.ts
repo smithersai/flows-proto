@@ -16,7 +16,7 @@
 // the source corpus without regenerating leaves the runnable suite stale, and
 // nothing else in the repo reads the generated file.
 import { writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import source from "./cases.source.json" with { type: "json" }
 import { AXES, type OrchestratorTrace, type Verdict } from "./scoreTrace.ts"
 
@@ -34,10 +34,8 @@ export type CaseLine = {
   metadata: { description: string }
 }
 
-const HERE = new URL(".", import.meta.url).pathname
-
 /** The generated wire-format file this script owns. */
-export const CASES_JSONL = join(HERE, "cases.jsonl")
+export const CASES_JSONL = fileURLToPath(new URL("./cases.jsonl", import.meta.url))
 
 /** The id of the synthetic case that has no entry in cases.source.json. */
 export const UNPARSABLE_CASE_ID = "unparsable-payload"

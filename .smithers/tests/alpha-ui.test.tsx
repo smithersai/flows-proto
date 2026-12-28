@@ -200,3 +200,21 @@ test("panel failures open the panel fix step; a passing panel keeps it skipped",
   expect(idsOf(failing)).not.toContain("humanTasksDoc")
   expect(idsOf(failing)).not.toContain("humanGate")
 })
+
+test("Finale selects the latest panel failure and shows the human handoff only when mounted", async () => {
+  const { finaleRows } = await import("../ui/alpha-ui.tsx")
+  type Node = Parameters<typeof finaleRows>[0][number]
+  const failure = { id: "panelFailed", status: "finished", iteration: 2 } as Node
+  const previous = { ...failure, iteration: 1 }
+  const selected: string[] = []
+  const rows = finaleRows([failure, previous], (id) => selected.push(id))
+  expect(rows.map((row) => row.id)).toEqual(["panelFix", "panelCodex", "panelFable", "panelFailed"])
+  const failed = rows.find((row) => row.id === "panelFailed")
+  expect(failed?.node).toBe(failure)
+  failed?.select()
+  expect(selected).toEqual(["panelFailed"])
+
+  const handoff = [{ id: "humanTasksDoc" }, { id: "humanGate" }] as Node[]
+  const passing = finaleRows(handoff, (id) => selected.push(id))
+  expect(passing.map((row) => row.id)).toEqual(["panelFix", "panelCodex", "panelFable", "humanTasksDoc", "humanGate"])
+})

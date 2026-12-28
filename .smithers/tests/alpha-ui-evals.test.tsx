@@ -1,5 +1,6 @@
 /** @jsxImportSource smthrs */
 import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { expect, test } from "bun:test"
 import { renderWorkflow } from "smthrs/testing"
 import workflow, { DOCTRINE, DOCTRINE_RULES } from "../workflows/alpha-ui-evals.tsx"
@@ -11,7 +12,7 @@ type AnyTask = {
   outputSchema?: { safeParse: (v: unknown) => { success: boolean } }
 }
 
-const CASES_PATH = new URL("../evals/alpha-ui-cases.jsonl", import.meta.url).pathname
+const CASES_PATH = fileURLToPath(new URL("../evals/alpha-ui-cases.jsonl", import.meta.url))
 
 type EvalCase = {
   id: string

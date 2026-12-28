@@ -97,6 +97,16 @@ function shortSha(v: unknown): string {
   return typeof v === "string" && /^[0-9a-f]{7,40}$/i.test(v) ? v.slice(0, 10) : ""
 }
 
+export function finaleRows(nodes: ReadonlyArray<GatewayRunNode>, onSelect: (id: string) => void) {
+  // The workflow mounts either panelFailed or the human handoff. Only show reported branch nodes.
+  const branch = ["panelFailed", "humanTasksDoc", "humanGate"].filter((id) => nodes.some((node) => node.id === id))
+  return ["panelFix", "panelCodex", "panelFable", ...branch].map((id) => ({
+    id,
+    node: latestNode(nodes, id),
+    select: () => onSelect(id),
+  }))
+}
+
 function LaneRow({
   lane,
   nodes,
@@ -218,8 +228,7 @@ function App() {
             <h2 style={{ margin: "4px 8px 8px" }}>Finale</h2>
             <Table>
               <TableBody>
-                {["panelFix", "panelCodex", "panelFable", "humanTasksDoc", "humanGate"].map((id) => {
-                  const node = latestNode(nodes, id)
+                {finaleRows(nodes, setSelected).map(({ id, node, select }) => {
                   return (
                     <TableRow key={id}>
                       <TableCell>{id}</TableCell>
@@ -227,7 +236,7 @@ function App() {
                         {node ? (
                           <button
                             type="button"
-                            onClick={() => setSelected(id)}
+                            onClick={select}
                             style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
                           >
                             <StatusPill status={node.status} />
