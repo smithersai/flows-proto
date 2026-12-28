@@ -50,18 +50,18 @@ const hiddenGlobs = ["!.*", "!**/.*", "!**/.*/**"]
 /**
  * Reports what `rg` rejected, or `undefined` when it produced an answer.
  *
- * Exit status 2 means only "an error occurred", and a walk hits those
- * routinely: a dangling symlink, a symlink loop, a directory the process may
- * not list. `--no-messages` suppresses exactly those, leaving stderr empty and
- * the results on stdout complete for everything `rg` could reach — the same
- * entries the in-process peer skips, so the peers still agree. A fatal error —
- * an unparsable glob, a rejected expression, a killed process — always writes
- * to stderr, which `--no-messages` does not touch. Stderr is therefore the
- * discriminator, and the exit status alone is not.
+ * With `--no-messages`, an unreadable entry can leave status 2 and empty
+ * stderr. Keep the reachable entries in that case, as the portable peer does.
+ * An unexpected status can leave partial stdout even when stderr is empty.
  */
-const rejection = (result: RgResult): string | undefined => {
+const rejection = (result: RgResult, code: "invalid_pattern" | "request_failed"): StdError.StdError | undefined => {
+  if (result.exitCode === 0 || result.exitCode === 1) return undefined
   const message = result.stderr.trim()
-  return result.exitCode > 1 && message.length > 0 ? message : undefined
+  if (result.exitCode === 2) return message.length > 0 ? new StdError.StdError({ code, message }) : undefined
+  return new StdError.StdError({
+    code: "request_failed",
+    message: message || `rg exited with status ${result.exitCode}`
+  })
 }
 
 const nulSeparated = (stdout: string): ReadonlyArray<string> => stdout.split("\0").filter((value) => value.length > 0)
@@ -173,10 +173,8 @@ const grep = (
       { concurrency: "unbounded" }
     )
     for (const outcome of [result, binaryResult, listingResult]) {
-      const message = rejection(outcome)
-      if (message !== undefined) {
-        return yield* Effect.fail(new StdError.StdError({ code: "request_failed", message }))
-      }
+      const rejected = rejection(outcome, "request_failed")
+      if (rejected !== undefined) return yield* Effect.fail(rejected)
     }
     const binaryFiles = new Set(nulSeparated(binaryResult.stdout).map(root.absolute))
     if (root.explicitFile && binaryFiles.size > 0) {
@@ -275,17 +273,15 @@ const glob = (
     const fileSystem = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* resolveRoot(input.root)
-    const args: Array<string> = ["--files", "--no-ignore", "--no-messages", "--sort", "path"]
+    const args: Array<string> = ["--files", "--null", "--no-ignore", "--no-messages", "--sort", "path"]
     if (input.hidden) args.push("--hidden")
     args.push("--glob", Contract.canonicalGlob(input.pattern))
     for (const glob of [...(input.hidden ? [] : hiddenGlobs), ...skipGlobs]) args.push("--glob", glob)
     args.push("--", root.target)
     const result = yield* execute(root.cwd, args)
-    const rejected = rejection(result)
-    if (rejected !== undefined) {
-      return yield* Effect.fail(new StdError.StdError({ code: "invalid_pattern", message: rejected }))
-    }
-    const paths = result.stdout.split(/\r?\n/).filter((value) => value.length > 0).map(root.absolute).sort()
+    const rejected = rejection(result, "invalid_pattern")
+    if (rejected !== undefined) return yield* Effect.fail(rejected)
+    const paths = nulSeparated(result.stdout).map(root.absolute).sort()
     const shown = paths.slice(0, input.limit)
     const unsatisfiable = paths.length > 0 ? undefined : yield* Contract.unsatisfiableNotice({
       fileSystem,

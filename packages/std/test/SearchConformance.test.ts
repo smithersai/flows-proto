@@ -62,6 +62,7 @@ beforeAll(() => {
   file("globs/.hidden/h.ts", "")
   file("globs/é.ts", "")
   file("globs/😀.ts", "")
+  if (process.platform !== "win32") file("line-breaks/one\ntwo.ts", "")
   file(
     "symbols/mod.py",
     "class Widget:\n    def widen(self, value):\n        needle = value\n        return needle\n\n\ndef other():\n    pass\n"
@@ -271,6 +272,12 @@ for (const [peer, implementation] of peers) {
       expect(hidden.paths).toContain(join(root, "src/.secret.ts"))
       expect(hidden.paths).not.toContain(join(root, "src/.git/objects/object.ts"))
       expect(explicit.paths).toEqual([join(root, "src/node_modules/pkg/index.ts")])
+    })
+
+    it.skipIf(process.platform === "win32")("counts a filename containing a newline as one path", async () => {
+      const directory = join(root, "line-breaks")
+      const listed = await glob({ pattern: "*.ts", root: directory, limit: 1 })
+      expect(listed).toEqual({ paths: [join(directory, "one\ntwo.ts")], total: 1, truncated: false })
     })
 
     it("implements root-anchored globs and ripgrep's UTF-8 byte width for ?", async () => {
@@ -566,6 +573,21 @@ it("the native peer launches only cwd-rooted rg processes through the injected p
   expect(commands.every((command) => command.options.cwd === join(root, "src"))).toBe(true)
 })
 
+it("the native peer rejects partial output after an unexpected exit even without stderr", async () => {
+  const summary = JSON.stringify({ type: "summary", data: { stats: { searches: 0 } } })
+  const searched = await Effect.runPromise(Effect.exit(Effect.provide(
+    Grep.run({ pattern: "absent", root: join(root, "src") }),
+    scriptedNative({ stdout: `${summary}\n`, exitCode: 137 })
+  )))
+  const listed = await Effect.runPromise(Effect.exit(Effect.provide(
+    Glob.run({ pattern: "*.ts", root: join(root, "src") }),
+    scriptedNative({ stdout: "a.ts\0", exitCode: 137 })
+  )))
+  const expected = { code: "request_failed", message: "rg exited with status 137" }
+  expect(failure(searched)).toEqual(expected)
+  expect(failure(listed)).toEqual(expected)
+})
+
 it("the native peer keeps what rg produced when it only skipped what it could not read", async () => {
   const summary = JSON.stringify({ type: "summary", data: { stats: { searches: 0 } } })
   const tolerated = await Effect.runPromise(Effect.provide(
@@ -574,7 +596,7 @@ it("the native peer keeps what rg produced when it only skipped what it could no
   ))
   const listed = await Effect.runPromise(Effect.provide(
     Glob.run({ pattern: "*.ts", root: join(root, "src") }),
-    scriptedNative({ stdout: "a.ts\n", exitCode: 2 })
+    scriptedNative({ stdout: "a.ts\0", exitCode: 2 })
   ))
   const rejected = await Effect.runPromise(Effect.exit(Effect.provide(
     Glob.run({ pattern: "*.ts", root: join(root, "src") }),

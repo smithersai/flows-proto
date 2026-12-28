@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Native glob keeps filenames containing line breaks intact. Native grep and glob reject partial results when ripgrep exits unexpectedly, even if it writes no diagnostic.
 - `websearch` now reports failed Exa requests and missing results as errors. Empty result lists still succeed, and null display fields use the same defaults as omitted fields.
 - `http-post` sends the requested media type and defaults to `application/json`.
 - `edit` and `apply_patch` preserve a leading UTF-8 marker and reject malformed UTF-8 before rewriting a file. Moving a patch to another spelling of the same path keeps the updated file.
