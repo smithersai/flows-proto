@@ -106,8 +106,8 @@ const requestId = (headers: Record<string, string>): string | undefined =>
 const retryableStatus = (status: number): boolean =>
   status === 429 || status === 503 || status === 504 || status === 529
 
-const finiteNonNegative = (value: string | undefined): number | undefined => {
-  if (value === undefined || value.trim() === "") return undefined
+const finiteNonNegative = (value: unknown): number | undefined => {
+  if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) return undefined
   const parsed = Number(value)
   return Number.isFinite(parsed) ? Math.max(0, parsed) : undefined
 }
@@ -283,14 +283,10 @@ const bodyResetCandidates = (
         })
       }
     } else if (/^(?:reset|retry)[-_]?after(?:[-_]?ms)?$/i.test(key)) {
-      const millis = typeof item === "number" ? item : Number(item)
-      if (Number.isFinite(millis)) {
-        const multiplier = /ms$/i.test(key) ? 1 : 1_000
-        candidates.push({
-          at: now + Math.max(0, millis) * multiplier,
-          source: nextPath,
-          relevance: "retry"
-        })
+      const delay = finiteNonNegative(item)
+      if (delay !== undefined) {
+        const at = now + delay * (/ms$/i.test(key) ? 1 : 1_000)
+        if (Number.isFinite(at)) candidates.push({ at, source: nextPath, relevance: "retry" })
       }
     }
     candidates.push(...bodyResetCandidates(item, now, nextPath))

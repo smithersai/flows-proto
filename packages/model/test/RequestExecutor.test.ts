@@ -921,6 +921,34 @@ describe("RequestExecutor", () => {
     }
   })
 
+  it("keeps the exhausted resource reset when a body retry delay is invalid", async () => {
+    const withDelay = (error: Record<string, unknown>) =>
+      errorFor({
+        status: 400,
+        headers: { "x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "1m" },
+        body: JSON.stringify({ error })
+      })
+
+    const exhausted = { resetAtEpochMillis: NOW + 60_000, resetSource: "x-ratelimit-reset-requests" }
+    for (const delay of [null, false, true, "", "  ", [], [1], {}, "Infinity", "bad"]) {
+      for (const key of ["retry_after", "retry_after_ms"]) {
+        expect(await withDelay({ [key]: delay })).toMatchObject(exhausted)
+      }
+    }
+    expect(await withDelay({ retry_after: 1e308 })).toMatchObject(exhausted)
+
+    for (const delay of [0, "0", -1]) {
+      expect(await withDelay({ retry_after: delay })).toMatchObject({
+        resetAtEpochMillis: NOW,
+        resetSource: "body.error.retry_after"
+      })
+    }
+    expect(await withDelay({ retry_after_ms: "250" })).toMatchObject({
+      resetAtEpochMillis: NOW + 250,
+      resetSource: "body.error.retry_after_ms"
+    })
+  })
+
   it("ignores reset headers it cannot read and an unparseable Retry-After", async () => {
     expect(
       (await errorFor({ status: 400, body: "bad", headers: { "x-ratelimit-reset-requests": "not-a-time" } }))

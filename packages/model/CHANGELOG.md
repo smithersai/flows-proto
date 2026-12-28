@@ -26,6 +26,8 @@
 
 ### Fixed
 
+- Invalid retry delays in response bodies no longer override the reset time
+  for an exhausted resource.
 - SSE retry directives no longer interrupt delivery of later events.
 - OpenAI Responses emits usage before settling an incomplete response, distinguishes content filtering from length limits, and retains error messages when the code is null.
 - Preserved OpenAI reasoning item references across tool-call continuations and honored initially deferred tool declarations in native and fallback lowering.
