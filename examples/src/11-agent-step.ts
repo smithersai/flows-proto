@@ -126,7 +126,7 @@ const scripted: Model.Model = Model.make({
       const answer = asked.includes("Write a short article")
         ? {
           article: "Durable workflows survive restarts because their steps are recorded, not remembered.",
-          wordCount: 12
+          wordCount: 11
         }
         : {
           summary: "Durable workflows record every step so a restart resumes instead of repeating.",

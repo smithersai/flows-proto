@@ -1,11 +1,12 @@
 /**
- * Retry a flaky action, and read the policy that decides when to stop.
+ * Inspect a retry policy and retry a flaky action independently.
  *
  * `RetryPolicy` is data. `nextDelay` and `decide` are pure functions over that
  * data, so a deployment can inspect a backoff ladder without running anything.
- * `Action.retry` is the runtime side: it re-dispatches the action and
- * advances `Action.CurrentAttempt`, which is the attempt number the durable
- * store addresses each attempt row by.
+ * The upload sets its own retry limit with `Action.retry(Upload, { times: 3 })`.
+ * Only the ladder and the fatal error decision below use `policy`.
+ * Each retry advances `Action.CurrentAttempt`, which the durable store uses
+ * to identify the attempt row.
  */
 import { Action, Flow, Interpreter, RetryPolicy } from "@smthrs/flow"
 import * as Effect from "effect/Effect"

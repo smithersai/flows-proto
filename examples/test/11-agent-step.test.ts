@@ -12,5 +12,5 @@ it.effect("chains two model-backed steps and returns the schema-typed article", 
     expect(article.article).toBe(
       "Durable workflows survive restarts because their steps are recorded, not remembered."
     )
-    expect(article.wordCount).toBe(12)
+    expect(article.wordCount).toBe(article.article.trim().split(/\s+/).length)
   }))
