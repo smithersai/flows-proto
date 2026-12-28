@@ -150,6 +150,29 @@ describe("NotificationState", () => {
     expect(NotificationState.applyPromoted(state, ["one"]).items.map((item) => item.notification.id)).toEqual(["two"])
   })
 
+  it("replays overlapping promotion batches as a stable removal of their union", () => {
+    const ids = ["one", "two", "three", "four"]
+    let state = NotificationState.empty(ids.length)
+    for (const [index, id] of ids.entries()) {
+      state = NotificationState.admit(state, notification(id, "human-followup"), index + 1).state
+    }
+    const subsets = Array.from(
+      { length: 2 ** ids.length },
+      (_, mask) => ids.filter((_, index) => (mask & (1 << index)) !== 0)
+    )
+    for (const first of subsets) {
+      const partial = NotificationState.applyPromoted(state, first)
+      for (const second of subsets) {
+        const batches = [...first, "missing", ...second]
+        const replayed = NotificationState.applyPromoted(partial, ["missing", ...second])
+        const expected = ids.filter((id) => !batches.includes(id))
+        expect(replayed.items.map((item) => item.notification.id)).toEqual(expected)
+        expect(replayed).toEqual(NotificationState.applyPromoted(state, batches))
+        expect(NotificationState.applyPromoted(replayed, batches)).toEqual(replayed)
+      }
+    }
+  })
+
   it("promotes only notifications for the target lineage", () => {
     const root = notification("root", "human-steer")
     const child = { ...notification("child", "human-steer"), targetLineageId: "run/root/child" }
