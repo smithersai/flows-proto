@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- A trigger with an invalid schedule or excessive backlog no longer blocks
+  later triggers in the same poll. `runOnce` still reports the first error.
+
 - Return an empty schedule when the occurrence limit is zero or negative.
 
 ### Added

@@ -461,6 +461,35 @@ describe("Scheduler", () => {
     expect(calls).not.toContain("approve")
   })
 
+  it("processes later triggers before reporting the first trigger error", async () => {
+    const results: Array<TriggerStore.Result> = []
+    const runner = runnerFixture()
+    await Effect.runPromise(
+      provideTest(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const store = yield* TriggerStore.TriggerStore
+            yield* seed(store, { ...trigger("skip", "all"), id: "backlog", maxCatchUp: 1 }, runner, "skipped")
+            yield* store.register({ ...trigger(), id: "broken", cron: "invalid" })
+            yield* store.register(trigger())
+            const scheduler = yield* Scheduler.make().pipe(
+              Effect.provideService(Scheduler.Runner, runner.service)
+            )
+
+            yield* TestClock.setTime(3 * hour)
+            for (let poll = 0; poll < 2; poll++) {
+              const result = yield* Effect.result(scheduler.runOnce)
+              expect(result).toMatchObject({ _tag: "Failure", failure: { code: "catch_up_bound_exceeded" } })
+              yield* Effect.yieldNow
+            }
+          })
+        ),
+        results
+      )
+    )
+    expect(runner.starts.map((input) => input.idempotencyKey)).toEqual([`hourly:${new Date(3 * hour).toISOString()}`])
+  })
+
   it("keeps reporting an over-bound backlog until it can be handled", async () => {
     const results: Array<TriggerStore.Result> = []
     const runner = runnerFixture()

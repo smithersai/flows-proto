@@ -36,4 +36,8 @@ const program = Effect.gen(function*() {
 }).pipe(Effect.provide(Scheduler.layerNoop))
 ```
 
+A poll processes due triggers in store order. If one trigger fails with a
+`TriggerError`, the scheduler continues with the others and `runOnce` reports
+the first error at the end. A failed poll can therefore have started runs.
+
 Use `SqlTriggerStore.layer`, `Scheduler.layerControlRunner`, and `Scheduler.layer()` for durable scheduling. The nested migration aggregator is blocked by the export map; only the migration file above is directly importable. `@smthrs/triggers/package.json` is also exported, while `internal/*` and nested `*/index` subpaths are not public.

@@ -234,6 +234,7 @@ export interface Options {
  * @since 0.1.0
  */
 export interface Service {
+  /** Processes all due triggers in order, then reports the first typed trigger error, if any. */
   readonly runOnce: Effect.Effect<void, TriggerError>
 }
 
@@ -530,11 +531,12 @@ export const make = (
       Effect.gen(function*() {
         const now = yield* Clock.currentTimeMillis
         const triggers = yield* store.due(now)
-        yield* Effect.forEach(
-          triggers,
-          (trigger) => processTrigger(trigger, now),
-          { discard: true }
-        )
+        let firstError: TriggerError | undefined
+        for (const trigger of triggers) {
+          const result = yield* Effect.result(processTrigger(trigger, now))
+          if (result._tag === "Failure") firstError ??= result.failure
+        }
+        if (firstError !== undefined) return yield* Effect.fail(firstError)
       })
     )
 
