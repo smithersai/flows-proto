@@ -121,6 +121,11 @@ Lossy events receive their sequence before commit. A reader that advances its
 cursor past a later durable entry can miss an earlier lossy entry still in the
 queue. Use the durable channel for events that followers must receive.
 
+If a lossy write fails or is interrupted, `flush` reports the loss and the
+writer continues with the next batch. Closing the journal waits for all
+remaining batches to finish. Interrupting automatic compaction after a
+write commits leaves the committed events intact.
+
 Compaction removes the rows used to recognize retries. Retrying an event below
 the compaction floor can append it again. Coordinate compaction with producers
 that may retry older events.

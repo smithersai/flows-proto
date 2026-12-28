@@ -1679,10 +1679,14 @@ export const layer = (
         }
       }
 
+      // A public flush reports a loss immediately. Scope close has to wait
+      // for all accepted batches, including those queued behind a loss.
+      const drained = Deferred.makeUnsafe<void>()
       const settle = (count: number): void => {
         state.pending = Math.max(0, state.pending - count)
         if (state.pending === 0) {
           completeFlushWaiters(Effect.void)
+          if (state.status === "closing") Deferred.doneUnsafe(drained, Effect.void)
         }
       }
 
@@ -1699,7 +1703,6 @@ export const layer = (
         }
         state.sinkFailure = cause
         state.lossEpoch += 1
-        state.pending = Math.max(0, state.pending - batch.length)
         // A waiter that is already registered is the flush the loss belongs
         // to, so reporting it there spends the report; only a loss nobody was
         // waiting on is left for the next flush to pick up.
@@ -1707,6 +1710,7 @@ export const layer = (
           state.flushedLossEpoch = state.lossEpoch
         }
         completeFlushWaiters(Effect.fail(cause))
+        settle(batch.length)
         for (const subscribers of wakes.values()) {
           for (const wake of subscribers) {
             PubSub.publishUnsafe(wake, undefined)
@@ -1714,9 +1718,8 @@ export const layer = (
         }
       }
 
-      // One failed batch loses that batch and is reported as such; it never
-      // ends the writer. Only interruption (scope closure) stops the loop, so
-      // the queue keeps draining as soon as the database is healthy again.
+      // Scope shutdown interrupts the idle writer at takeBetween, outside
+      // the batch handlers. A sink can itself interrupt an active write.
       const writeBatch = Queue.takeBetween(queue, 1, batchSize).pipe(
         Effect.flatMap((batch) =>
           persistBatch(batch).pipe(
@@ -1734,21 +1737,19 @@ export const layer = (
                 const queued = batch[index]!
                 perRun.set(queued.runId, (perRun.get(queued.runId) ?? 0) + 1)
               })
-              return Effect.forEach(perRun, ([runId, committed]) => noteCommitted(runId, committed), {
-                discard: true
-              })
+              // A cancelled capture cannot undo the committed batch. Keep
+              // processing other runs and leave durable caller cancellation intact.
+              return Effect.forEach(
+                perRun,
+                ([runId, committed]) =>
+                  Effect.catchCauseIf(noteCommitted(runId, committed), Cause.hasInterruptsOnly, () => Effect.void),
+                { discard: true }
+              )
             }),
             Effect.tap(() => Effect.sync(() => settle(batch.length))),
             Effect.catch((cause) => Effect.sync(() => failSink(cause, batch))),
-            // Defects only: an interruption is scope closure, and it must end
-            // the writer rather than be reported as a lost batch.
-            Effect.catchDefect((defect) =>
-              Effect.sync(() =>
-                failSink(
-                  error("sink_failed", "journal writer failed", Cause.die(defect)),
-                  batch
-                )
-              )
+            Effect.catchCause((cause) =>
+              Effect.sync(() => failSink(error("sink_failed", "journal writer failed", cause), batch))
             )
           )
         )
@@ -1764,7 +1765,7 @@ export const layer = (
           yield* Effect.sync(() => {
             state.status = "closing"
           })
-          yield* Effect.ignore(flushInternal)
+          if (state.pending > 0) yield* Deferred.await(drained)
           yield* Effect.sync(() => {
             state.status = "closed"
           })

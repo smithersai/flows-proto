@@ -1220,6 +1220,69 @@ describe("Journal", () => {
     )
   })
 
+  effect("reports an interrupted sink and drains the next batch", () => {
+    const database = Layer.provideMerge(
+      Layer.effect(
+        DurableWriter,
+        Effect.map(DurableWriter, (writer) => {
+          let first = true
+          const write: WriterService["write"] = (body) => {
+            if (!first) return writer.write(body)
+            first = false
+            return Effect.interrupt
+          }
+          return DurableWriter.of({ write })
+        })
+      ),
+      TestDatabase.layer
+    )
+    return Effect.gen(function*() {
+      const journal = yield* Journal
+      const run = runId("interrupted-sink")
+      const event = input(run, sourceId("producer"), "retry", {}, sourceSeq(0))
+      yield* journal.emitLossy(event)
+      expect((yield* Effect.flip(journal.flush)).code).toBe("sink_failed")
+      expect((yield* journal.emitLossy(event))._tag).toBe("Accepted")
+      yield* journal.flush
+      const page = yield* journal.entries({ runId: run, limit: 2 })
+      expect(page.entries.map((entry) => entry.eventType)).toEqual(["retry"])
+    }).pipe(
+      Effect.provide(journalLayer({ capacity: 4, overflow: "reject" }, database)),
+      Effect.scoped
+    )
+  })
+
+  effect("keeps committed batches after interrupted lossy capture", () => {
+    const run = runId("interrupted-capture")
+    const source = sourceId("producer")
+    const captures: Array<number> = []
+    return runJournal(
+      Effect.gen(function*() {
+        const journal = yield* Journal
+        const first = input(run, source, "first", {}, sourceSeq(0))
+        yield* journal.emitLossy(first)
+        yield* journal.flush
+        expect(yield* journal.emitLossy(first)).toMatchObject({ _tag: "Duplicate", status: "committed" })
+        yield* journal.emitLossy(input(run, source, "second", {}))
+        yield* journal.flush
+        expect(captures).toEqual([0, 1])
+        const page = yield* journal.entries({ runId: run, limit: 2 })
+        expect(page.entries.map((entry) => entry.eventType)).toEqual(["first", "second"])
+      }),
+      {
+        capacity: 4,
+        overflow: "reject",
+        compaction: {
+          entryThreshold: 1,
+          capture: (_, seq) => {
+            captures.push(seq)
+            return Effect.interrupt
+          }
+        }
+      }
+    )
+  })
+
   effect("reports closed operations after the journal scope ends", () =>
     Effect.gen(function*() {
       const closed = yield* Effect.scoped(
@@ -1267,6 +1330,57 @@ describe("Journal", () => {
           SELECT seq FROM flows_journal_events WHERE run_id = ${run}
         `
       expect(rows.map((row) => row.seq)).toEqual([0])
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(gate, undefined)),
+      Effect.provide(migratedDatabase()),
+      Effect.scoped
+    )
+  })
+
+  effect("waits for a gated batch at scope close after a prior loss", () => {
+    const run = runId("scope-after-loss")
+    const gate = Deferred.makeUnsafe<void>()
+    const waiting = Deferred.makeUnsafe<void>()
+    const leaving = Deferred.makeUnsafe<void>()
+    const writes = Layer.effect(
+      DurableWriter,
+      Effect.map(DurableWriter, (writer) => {
+        let first = true
+        const write: WriterService["write"] = (body) => {
+          if (first) {
+            first = false
+            return Effect.fail(new DatabaseError({ code: "io", cause: new Error("sink unavailable") }))
+          }
+          return Deferred.succeed(waiting, undefined).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.andThen(writer.write(body))
+          )
+        }
+        return DurableWriter.of({ write })
+      })
+    )
+    return Effect.gen(function*() {
+      const sql = yield* Effect.service(SqlClient.SqlClient)
+      const closing = yield* Effect.gen(function*() {
+        const journal = yield* Journal
+        yield* journal.emitLossy(input(run, sourceId("producer"), "lost", {}))
+        yield* journal.emitLossy(input(run, sourceId("producer"), "survivor", {}))
+        yield* Deferred.await(waiting)
+        yield* Deferred.succeed(leaving, undefined)
+      }).pipe(
+        Effect.provide(SqlJournal.layer({ capacity: 4, overflow: "reject", batchSize: 1 }).pipe(Layer.provide(writes))),
+        Effect.scoped,
+        Effect.forkChild({ startImmediately: true })
+      )
+      yield* Deferred.await(leaving)
+      yield* Effect.yieldNow
+      expect(closing.pollUnsafe()).toBeUndefined()
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(closing)
+      const rows = yield* sql<{ readonly event_type: string }>`
+        SELECT event_type FROM flows_journal_events WHERE run_id = ${run}
+      `
+      expect(rows.map((row) => row.event_type)).toEqual(["survivor"])
     }).pipe(
       Effect.ensuring(Deferred.succeed(gate, undefined)),
       Effect.provide(migratedDatabase()),

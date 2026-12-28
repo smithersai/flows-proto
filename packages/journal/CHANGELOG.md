@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Keep the lossy writer running after a sink or compaction interruption and
+  drain later accepted batches during shutdown even after a write fails.
 - Keep transactions moving when concurrent emits wait on the database.
 - Discard notifications from rolled-back savepoints and count each committed
   batch once per run for automatic compaction.
