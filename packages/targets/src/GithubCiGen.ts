@@ -221,7 +221,7 @@ export const Attrs = Schema.Struct({
     Schema.withConstructorDefault(Effect.succeed(true))
   ),
   /** @default true */
-  cancelInProgress: Schema.Boolean.pipe(
+  cancelInProgress: Schema.Union([Schema.Boolean, Schema.Literal("pull_request")]).pipe(
     Schema.withConstructorDefault(Effect.succeed(true))
   ),
   /**
@@ -887,7 +887,9 @@ export const render = (attrs: Attrs): string => {
     ...triggers,
     "concurrency:",
     "  group: ci-${{ github.ref }}",
-    `  cancel-in-progress: ${attrs.cancelInProgress}`,
+    attrs.cancelInProgress === "pull_request"
+      ? "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+      : `  cancel-in-progress: ${attrs.cancelInProgress}`,
     "jobs:"
   ]
   const cacheEnv = cacheEnvironment(attrs)

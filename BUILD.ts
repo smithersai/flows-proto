@@ -85,6 +85,7 @@ export const ci = Smithers.GithubCiGen({
   cacheUrlSecret: cacheUrl,
   cacheTokenSecret: cacheToken,
   workflowDispatch: false,
+  cancelInProgress: "pull_request",
   mode: "check",
   gates: [
     { name: "documentation parity", verb: Smithers.Verb.Docs, pattern: "//packages/...", job: "test" },

@@ -220,6 +220,14 @@ describe("the declaration surface", () => {
 })
 
 describe("render", () => {
+  it("can supersede PRs without interrupting an active integration run", () => {
+    const workflow = render(attrsOf({ ...goldenAttrs, cancelInProgress: "pull_request" }))
+    expect(workflow).toBe(golden.replace("cancel-in-progress: true", "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"))
+    expect(render(attrsOf({ ...goldenAttrs, cancelInProgress: false })))
+      .toBe(golden.replace("cancel-in-progress: true", "cancel-in-progress: false"))
+    expect(() => attrsOf({ ...goldenAttrs, cancelInProgress: "push" })).toThrow()
+  })
+
   it("matches the golden multi-job pipeline byte for byte", () => {
     expect(render(attrsOf(goldenAttrs))).toBe(golden)
   })
