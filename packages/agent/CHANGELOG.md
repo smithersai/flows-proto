@@ -84,6 +84,9 @@
 
 ### Fixed
 
+- Replaying a sealed child now reports the current call's ID in both the
+  settlement and the tool result while reusing the recorded outcome and content.
+
 - Each run of the same `recordModelStep` effect now starts with its own retry
   history, attempt counter and overrun budget. Later retries leave earlier
   failure records unchanged.

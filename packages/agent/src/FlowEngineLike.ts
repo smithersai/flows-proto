@@ -1170,13 +1170,21 @@ export const make = (
                   return yield* Effect.fail(engineFailed("No child runner is configured", child.flowName))
                 }
                 const key = yield* childKey(child, scope)
-                return yield* Action.make({
+                const recorded = yield* Action.make({
                   name: childActivityName(child.flowName),
                   success: Plan.ChildResult,
                   error: HarnessError.HarnessError,
                   tier: child.effects.tier,
                   idempotencyKey: key,
                   execute: children.run(child)
+                })
+                if (child.effects.tier !== "sealed") return recorded
+                // A sealed activity can replay another call's result. Both
+                // transcript IDs belong to the invocation being settled.
+                return new Plan.ChildResult({
+                  ...recorded,
+                  callId: child.callId,
+                  result: { ...recorded.result, toolCallId: child.callId }
                 })
               }).pipe(Effect.provide(context))
             ),

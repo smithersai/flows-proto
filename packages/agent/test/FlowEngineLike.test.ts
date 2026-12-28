@@ -689,13 +689,17 @@ describe("FlowEngineLike.make", () => {
       const second = yield* Stream.runCollect(engine.splice(
         new Plan.Batch({ children: [child({ callId: "call-3", flowName: "alpha" })] })
       ))
-      return {
-        settled: first.map((event) => (event as Plan.ChildSettled).result.callId),
-        replayed: (second[0] as Plan.ChildSettled).result.result.content
-      }
+      return { first, second }
     }))
 
-    expect(completed(outcome)).toEqual({ settled: ["call-1", "call-2"], replayed: "ran-alpha-1" })
+    const settled = (callId: string, content: string) => ({
+      _tag: "settled",
+      result: { callId, outcome: "success", result: { toolCallId: callId, content } }
+    })
+    expect(completed(outcome)).toMatchObject({
+      first: [settled("call-1", "ran-alpha-1"), settled("call-2", "ran-beta-2")],
+      second: [settled("call-3", "ran-alpha-1")]
+    })
     expect(calls).toEqual(["call-1", "call-2"])
   })
 
