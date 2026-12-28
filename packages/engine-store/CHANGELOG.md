@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Reorder a deviating step when another node declares several of its paths.
+  Each dependency appears once, even if it explains multiple writes.
 - Clear a stale release marker when a worker loses ownership during shutdown,
   before interruptible journal maintenance starts.
 - Required explicit whole-tree write verification before admitting a sealed
