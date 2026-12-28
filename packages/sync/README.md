@@ -28,6 +28,14 @@ Authorization is fail-closed along two boundaries:
 pnpm add @smthrs/sync
 ```
 
+## Bootstrap page limits
+
+The client starts with a limit of 256 entries per read. If the server returns
+`frame_too_large`, the client halves the limit and retries from the same cursor.
+It keeps the smaller limit for the rest of that bootstrap. A refusal at one
+entry propagates to the caller. The client still rejects any received page
+that exceeds its own byte limit before advancing the cursor.
+
 ## Public API
 
 The root exports these namespaces, also available from matching
@@ -72,11 +80,14 @@ const program = Effect.gen(function*() {
 per-run cursors. The client requests each new page after consuming the
 previous one. If you stop mid-page, save the result of `yield* client.cursors`
 with your projection and pass those cursors to `subscribe` on restart.
+For each run, the client resumes after the higher of the supplied sequence
+and the last sequence it delivered. For example, if the client delivered
+through 5 and you supply 10, the next read starts after 10.
 
 A non-contiguous journal sequence is valid. `SyncGapError`
 means the server skipped beyond the interval covered by the client's cursor.
 
-Send one cursor per run. If a request contains duplicates, the first cursor
+Send one cursor per run. If a direct `Sync.Read` request contains duplicates, the first cursor
 for that run determines where the read starts. For example, cursors at 2 and
 5 in that order start the read after 2. An empty page keeps the cursor at 2.
 A page with entries advances it to the last sequence returned for that run.
