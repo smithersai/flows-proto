@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- `NodeLanguageServer` now answers unsupported server requests with “Method not found” even when a client request uses the same ID. Pending and later calls fail with `request_failed` when server output closes.
 - Native glob keeps filenames containing line breaks intact. Native grep and glob reject partial results when ripgrep exits unexpectedly, even if it writes no diagnostic.
 - `websearch` now reports failed Exa requests and missing results as errors. Empty result lists still succeed, and null display fields use the same defaults as omitted fields.
 - `http-post` sends the requested media type and defaults to `application/json`.

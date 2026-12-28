@@ -34,6 +34,7 @@ export interface Config {
 
 interface JsonRpcMessage {
   readonly id?: unknown
+  readonly method?: unknown
   readonly result?: unknown
   readonly error?: unknown
 }
@@ -143,28 +144,43 @@ export const make = (
     const pending = new Map<number, Deferred.Deferred<unknown, StdError.StdError>>()
     const decoder = makeFrameDecoder()
     let nextId = 1
+    let closed: StdError.StdError | undefined
 
-    const failPending = (error: StdError.StdError): Effect.Effect<void> =>
-      Effect.forEach(
-        pending.values(),
-        (deferred) => Deferred.fail(deferred, error),
-        { discard: true }
-      )
+    const close = (error: StdError.StdError): Effect.Effect<void> => {
+      closed = error
+      const waiting = Array.from(pending.values())
+      pending.clear()
+      return Effect.forEach(waiting, (deferred) => Deferred.fail(deferred, error), { discard: true })
+    }
+
+    const send = (message: unknown): Effect.Effect<void> => Queue.offer(input, frame(message)).pipe(Effect.asVoid)
 
     const receive = (value: unknown): Effect.Effect<void> => {
       const message = asMessage(value)
-      if (message === undefined || typeof message.id !== "number") return Effect.void
+      if (message === undefined) return Effect.void
+      // Each peer allocates its own request IDs. Only responses address our pending calls.
+      if ("method" in message) {
+        if (typeof message.method !== "string") return Effect.void
+        if (typeof message.id !== "number" && typeof message.id !== "string") return Effect.void
+        return send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
+      }
+      const hasResult = "result" in message
+      const hasError = "error" in message
+      if (typeof message.id !== "number" || hasResult === hasError) return Effect.void
       const deferred = pending.get(message.id)
       if (deferred === undefined) return Effect.void
       pending.delete(message.id)
-      return message.error === undefined
+      return hasResult
         ? Deferred.succeed(deferred, message.result)
         : Deferred.fail(deferred, failure("request_failed", "Language server returned a JSON-RPC error"))
     }
 
     yield* handle.stdout.pipe(
       Stream.runForEach((chunk) => Effect.forEach(decoder.push(chunk), receive, { discard: true })),
-      Effect.catch(() => failPending(failure("request_failed", "Language server output stream failed"))),
+      Effect.matchEffect({
+        onFailure: () => close(failure("request_failed", "Language server output stream failed")),
+        onSuccess: () => close(failure("request_failed", "Language server output stream closed"))
+      }),
       Effect.forkScoped({ startImmediately: true })
     )
 
@@ -177,9 +193,6 @@ export const make = (
       Effect.forkScoped({ startImmediately: true })
     )
 
-    const send = (message: unknown): Effect.Effect<void, StdError.StdError> =>
-      Queue.offer(input, frame(message)).pipe(Effect.asVoid)
-
     const request = (
       method: string,
       params: unknown
@@ -187,9 +200,10 @@ export const make = (
       Effect.gen(function*() {
         const id = nextId++
         const deferred = yield* Deferred.make<unknown, StdError.StdError>()
+        if (closed !== undefined) return yield* Effect.fail(closed)
         pending.set(id, deferred)
-        yield* send({ jsonrpc: "2.0", id, method, params })
-        return yield* Deferred.await(deferred).pipe(
+        return yield* send({ jsonrpc: "2.0", id, method, params }).pipe(
+          Effect.andThen(Deferred.await(deferred)),
           Effect.timeout(config.timeoutMs ?? 30_000),
           Effect.mapError((cause) =>
             cause instanceof StdError.StdError
