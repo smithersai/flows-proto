@@ -131,6 +131,40 @@ describe("Forensics.renderDiagnosis", () => {
     expect(card).toContain(`Unblock   flows approve '{"k":1}' --scope run && flows run --resume run-1`)
   })
 
+  it("waits for the run to park before offering an unblock command", () => {
+    const d = Forensics.digest([event("control.approval.requested", { question: "Q", payload: { k: 1 } }, 1)])
+    expect(d.parkedQuestion).toBe("Q")
+    expect(Forensics.renderDiagnosis({ runId: "run-1" }, d)).not.toContain("Unblock")
+  })
+
+  it.each(["completed", "failed", "cancelled", "running"])("drops the old approval when the run is %s", (status) => {
+    const d = Forensics.digest([
+      event("control.approval.requested", { question: "Q", payload: { k: 1 } }, 1),
+      event("control.run.waiting-approval", { status: "waiting-approval" }, 2),
+      event(`control.run.${status}`, { status }, 3)
+    ])
+    expect(Forensics.renderDiagnosis({ runId: "run-1" }, d)).not.toContain("Unblock")
+    expect(d.parkedQuestion).toBeUndefined()
+    expect(d.parkedApproval).toBeUndefined()
+  })
+
+  it("requires a fresh request after a resume and a second park", () => {
+    const events = [
+      event("control.approval.requested", { question: "First?", payload: { k: 1 } }, 1),
+      event("control.run.waiting-approval", { status: "waiting-approval" }, 2),
+      event("control.run.resume", { status: "accepted" }, 3),
+      event("control.run.waiting-approval", { status: "waiting-approval" }, 4)
+    ]
+    const run = { runId: "run-1" }
+    expect(Forensics.renderDiagnosis(run, Forensics.digest(events))).not.toContain("Unblock")
+    const fresh = Forensics.digest([
+      ...events,
+      event("control.approval.requested", { question: "Second?", payload: { k: 2 } }, 5)
+    ])
+    expect(fresh.parkedQuestion).toBe("Second?")
+    expect(Forensics.renderDiagnosis(run, fresh)).toContain(`Unblock   flows approve '{"k":2}'`)
+  })
+
   it("lists the top refusals with counts, largest first", () => {
     const d = Forensics.digest([
       turn(0),

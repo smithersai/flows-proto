@@ -178,6 +178,10 @@ export const digest = (events: ReadonlyArray<ControlSchema.ControlEvent>): Diges
       default: {
         if (event.kind.startsWith("control.run.")) {
           status = event.kind.slice("control.run.".length)
+          if (status !== "waiting-approval") {
+            parkedQuestion = undefined
+            parkedApproval = undefined
+          }
           if (status === "failed") cause = asString(payload.cause)
         }
       }
@@ -281,7 +285,7 @@ export const renderDiagnosis = (
   if (d.finalOutput !== undefined && d.finalOutput.length > 0) {
     lines.push(`${label("Output")}${clip(firstLine(d.finalOutput), 120)}`)
   }
-  if (d.parkedApproval !== undefined) {
+  if (d.status === "waiting-approval" && d.parkedApproval !== undefined) {
     lines.push(`${label("Unblock")}flows approve '${d.parkedApproval}' --scope run && flows run --resume ${runId}`)
   }
   lines.push(`${label("Next")}flows logs ${runId}    # turn-by-turn transcript`)

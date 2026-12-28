@@ -26,6 +26,13 @@ export * as Verb from "./Verb.ts"
 export * as Output from "./Output.ts"
 
 /**
+ * @category output
+ * @since 0.1.0
+ * @slop
+ */
+export * as Forensics from "./Forensics.ts"
+
+/**
  * @category commands
  * @since 0.1.0
  * @slop
