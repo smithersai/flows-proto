@@ -74,7 +74,7 @@ const page = <A>(
   const size = limit === undefined ? values.length : Math.max(0, Math.trunc(limit))
   const items = values.slice(start, start + size)
   const next = start + items.length
-  return next < values.length ? { items, nextCursor: String(next) } : { items }
+  return next > start && next < values.length ? { items, nextCursor: String(next) } : { items }
 }
 
 const eventFromEntry = (entry: JournalEvent.Entry): ControlEvent => ({

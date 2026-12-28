@@ -38,3 +38,5 @@ const program = Effect.gen(function*() {
 ```
 
 Use `ControlLive.layer` for in-process operation, `ControlClient.layer({ url, credential })` for authenticated RPC, or `ControlRuntime.layerMemory()` when assembling a deterministic runtime. `@smthrs/control/package.json` is also exported; `internal/*` and nested `*/index` subpaths are blocked.
+
+When listing flows or runs with `ControlLive.layer`, pass `nextCursor` as the next request's `cursor` and stop when it is absent. A `limit` below 1 returns an empty page without a cursor. To resume from the same position, keep the original cursor and use a limit of at least 1.

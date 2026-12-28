@@ -58,6 +58,7 @@ describe("ControlLive listings", () => {
         all: yield* control.list({ _tag: "flows" }),
         empty: yield* control.list({ _tag: "flows", limit: 0 }),
         negative: yield* control.list({ _tag: "flows", limit: -1 }),
+        subOne: yield* control.list({ _tag: "flows", cursor: "1", limit: 0.5 }),
         fractional: yield* control.list({ _tag: "flows", limit: 2.7 }),
         exact: yield* control.list({ _tag: "flows", limit: 3 }),
         tail: yield* control.list({ _tag: "flows", cursor: "2" }),
@@ -67,9 +68,10 @@ describe("ControlLive listings", () => {
     }))
 
     expect(items(observed.all)).toEqual(["system/test", "review/pull-request", "release/train"])
-    // A zero-sized page still reports where the next one starts.
-    expect(observed.empty).toEqual({ _tag: "flows", items: [], nextCursor: "0" })
-    expect(observed.negative).toEqual({ _tag: "flows", items: [], nextCursor: "0" })
+    // A zero-sized page cannot advance, so callers must not receive the same cursor again.
+    expect(observed.empty).toStrictEqual({ _tag: "flows", items: [] })
+    expect(observed.negative).toStrictEqual({ _tag: "flows", items: [] })
+    expect(observed.subOne).toStrictEqual({ _tag: "flows", items: [] })
     expect(items(observed.fractional)).toEqual(["system/test", "review/pull-request"])
     expect(observed.fractional).toMatchObject({ nextCursor: "2" })
     // A page that lands exactly on the end carries no next cursor.
@@ -130,6 +132,7 @@ describe("ControlLive listings", () => {
           filters: { runId: first.runId, status: "parked" }
         }),
         paged: yield* control.list({ _tag: "runs", limit: 1 }),
+        empty: yield* control.list({ _tag: "runs", cursor: "1", limit: 0 }),
         firstRunId: first.runId,
         secondRunId: second.runId
       }
@@ -142,6 +145,7 @@ describe("ControlLive listings", () => {
     expect(observed.contradictory).toEqual({ _tag: "runs", items: [] })
     expect(items(observed.paged)).toEqual([observed.firstRunId])
     expect(observed.paged).toMatchObject({ nextCursor: "1" })
+    expect(observed.empty).toStrictEqual({ _tag: "runs", items: [] })
   })
 })
 
