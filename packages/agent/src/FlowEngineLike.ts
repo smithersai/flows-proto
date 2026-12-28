@@ -732,7 +732,11 @@ export const recordModelStep = (
   request: ModelRequest.ModelRequest,
   policy: Schedule.Schedule<unknown, Model.ModelFailure>,
   budgetMillis?: number | undefined
-): Effect.Effect<typeof RecordedModelStep.Type, Exclude<Model.ModelFailure, ModelError.ModelError>> => {
+): Effect.Effect<typeof RecordedModelStep.Type, Exclude<Model.ModelFailure, ModelError.ModelError>> =>
+  Effect.suspend(() => runModelStep(model, request, policy, budgetMillis))
+
+// Each execution owns its retry history and overrun count, even when the same effect is run again.
+const runModelStep: typeof recordModelStep = (model, request, policy, budgetMillis) => {
   const retries: Array<ModelEvent.ModelEvent> = []
   let attempt = 0
   /** How many attempts this step has already had cut off at the budget. */

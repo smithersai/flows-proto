@@ -82,6 +82,12 @@
 - Added transient sealed-model retries while preserving non-retryable model
   failures.
 
+### Fixed
+
+- Each run of the same `recordModelStep` effect now starts with its own retry
+  history, attempt counter and overrun budget. Later retries leave earlier
+  failure records unchanged.
+
 ## [0.1.0] - 2026-08-05
 
 ### Added

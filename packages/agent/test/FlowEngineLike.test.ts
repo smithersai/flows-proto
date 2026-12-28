@@ -1316,6 +1316,32 @@ describe("FlowEngineLike.defaultModelRetryPolicy", () => {
   const nominalMillis = (index: number): number =>
     FlowEngineLike.defaultModelRetryBaseMillis * Math.pow(FlowEngineLike.defaultModelRetryFactor, index)
 
+  it("keeps retries independent across runs of the same effect", async () => {
+    let attempts = 0
+    const error = new ModelError({ code: "transport", message: "connection reset" })
+    const settled = ModelEvent.ModelEvent.Settle({ type: "settle", stopReason: "stop" })
+    const model = Model.make({
+      stream: () =>
+        Stream.suspend(() => {
+          attempts++
+          return attempts <= 3 ? Stream.fail(error) : Stream.fromIterable([settled])
+        })
+    })
+    const recorded = FlowEngineLike.recordModelStep(model, request("hello"), Schedule.recurs(1))
+    const exhausted = await Effect.runPromise(recorded)
+    const recovered = await Effect.runPromise(recorded)
+    const immediate = await Effect.runPromise(recorded)
+
+    // A later retry must also leave the earlier failure's event list intact.
+    expect(FlowEngineLike.normalizeRecordedModelStep(exhausted).error).toStrictEqual(error)
+    expect(retriesOf(exhausted).map((retry) => retry.attempt)).toEqual([1])
+    expect(FlowEngineLike.normalizeRecordedModelStep(recovered).events).toMatchObject([
+      { type: "retry", attempt: 1, code: "transport" },
+      settled
+    ])
+    expect(FlowEngineLike.normalizeRecordedModelStep(immediate).events).toEqual([settled])
+  })
+
   it("waits a growing, jittered delay before each transport attempt", async () => {
     const observed: Observed = { attempts: 0, gaps: [] }
     const { model } = alwaysFailing("transport", observed)
