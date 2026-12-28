@@ -17,7 +17,13 @@
  * domain it rejects fails on the signature.
  *
  * Run:  bun backend-canary-auth.ts
- * Exits non-zero while the API host is not the accepted key-auth domain.
+ * Historical demonstration: the caller was fixed in plue commit 11c279fa. This
+ * script replays the old signing choice; it does not run the current canary.
+ *
+ * Exit codes:
+ *   0  the API accepts a signature over its own host (reaches the nonce check)
+ *   1  the API rejects its own host but accepts smithers.sh
+ *   2  inconclusive: any other pair of responses
  */
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts"
 
@@ -58,14 +64,23 @@ const asSignInDomain = await verify("smithers.sh", "https://smithers.sh")
 console.log(`domain=${apiHost} -> ${asApiHost.status} ${asApiHost.body}`)
 console.log(`domain=smithers.sh -> ${asSignInDomain.status} ${asSignInDomain.body}`)
 
-const rejectsApiHost = asApiHost.body.includes("invalid signature")
-const acceptsSignInDomain = asSignInDomain.body.includes("nonce")
+const reachesNonceCheck = (reply: { status: number; body: string }) =>
+  reply.status === 401 && reply.body.includes("nonce")
+const rejectsSignature = (reply: { status: number; body: string }) =>
+  reply.status === 401 && reply.body.includes("invalid signature")
 
-if (rejectsApiHost && acceptsSignInDomain) {
+if (reachesNonceCheck(asApiHost)) {
+  console.log(`\nNo mismatch: the API accepts signatures over "${apiHost}".`)
+  process.exit(0)
+}
+
+if (rejectsSignature(asApiHost) && reachesNonceCheck(asSignInDomain)) {
   console.error(
-    `\nBUG PRESENT: the API accepts signatures over "smithers.sh" but the canary signs "${apiHost}".`
+    `\nMISMATCH REPRODUCED: the API accepts signatures over "smithers.sh" but not "${apiHost}".`
   )
+  console.error("The canary was changed to sign the sign-in domain in plue commit 11c279fa.")
   process.exit(1)
 }
 
-console.log("\nNo mismatch: the API accepts the domain the canary derives from its API base URL.")
+console.error("\nINCONCLUSIVE: these responses do not show which key-auth domain the API accepts.")
+process.exit(2)

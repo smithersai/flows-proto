@@ -13,8 +13,15 @@
  *     -o jsonpath='{.data.CANARY_ALERT_WEBHOOK_URL}' | base64 -d)" \
  *     bun canary-alert-webhook.ts
  *
- * Exits non-zero while the credential-in-URL form is rejected. Prints only
- * status codes and the URL host — never the credentials.
+ * Historical demonstration: the callers were fixed in plue commit a1cdd3de. This
+ * script replays the old request; it does not run the current canaries.
+ *
+ * Exit codes:
+ *   0  both forms authenticate (a 400 still means the payload was rejected)
+ *   1  the URL form gets 401 while the header form authenticates
+ *   2  inconclusive, including rejected credentials, or unusable configuration
+ *
+ * Prints only status codes and the URL host — never the credentials.
  */
 const raw = process.env.CANARY_ALERT_WEBHOOK_URL?.trim() ?? ""
 if (!raw || !URL.canParse(raw)) {
@@ -34,7 +41,7 @@ const body = JSON.stringify({
   workflow: "Production Canary"
 })
 
-// 1. What the shipped code does: hand the credential-bearing URL to fetch.
+// 1. What the canaries did before the fix: hand the credential-bearing URL to fetch.
 const asShipped = await fetch(raw, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -58,11 +65,27 @@ console.log(`host=${parsed.host}`)
 console.log(`credentials in URL      -> ${asShipped.status}`)
 console.log(`credentials in header   -> ${withHeader.status}`)
 
-if (asShipped.status === 401 && withHeader.status !== 401) {
+// The receiver answers 400 to an authenticated request whose payload it cannot parse.
+const authenticated = (status: number) => status === 400 || (status >= 200 && status < 300)
+
+if (asShipped.status === 401 && authenticated(withHeader.status)) {
   console.error(
-    "\nBUG PRESENT: fetch drops the URL userinfo, so the receiver rejects every notification as anonymous."
+    "\nDEFECT REPRODUCED: fetch drops the URL userinfo, so the old request form arrives anonymous."
   )
+  console.error("The canaries were changed to send an Authorization header in plue commit a1cdd3de.")
   process.exit(1)
 }
 
-console.log("\nNo difference: the deployed code authenticates against this webhook.")
+if (!authenticated(asShipped.status) || !authenticated(withHeader.status)) {
+  console.error(
+    withHeader.status === 401
+      ? "\nINCONCLUSIVE: the receiver rejected the credentials in the Authorization header."
+      : "\nINCONCLUSIVE: these responses do not show whether the credentials authenticate."
+  )
+  process.exit(2)
+}
+
+console.log("\nNo difference: both request forms authenticate against this webhook.")
+if (asShipped.status === 400 || withHeader.status === 400) {
+  console.log("A payload was rejected with 400; authentication does not mean delivery.")
+}

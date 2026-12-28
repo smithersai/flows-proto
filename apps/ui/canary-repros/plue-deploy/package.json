@@ -1,6 +1,9 @@
 {
   "name": "canary-repro-plue-deploy",
   "private": true,
+  "scripts": {
+    "test": "bun test"
+  },
   "dependencies": {
     "viem": "2.55.2"
   }

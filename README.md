@@ -8,7 +8,7 @@ Pass a distinct `executionId` to `execute` when two requests with the same paylo
 
 ## Release status
 
-Smithers Flows releases as a production pilot/beta. Its APIs are pre-1.0 contracts and may change without backward compatibility. The `@smthrs/*-next` engine package manifests currently use version `0.1.0` and pin `effect` to exactly `4.0.0-rc.108`, which is a release candidate.
+Smithers Flows releases as a production pilot/beta. Its APIs are pre-1.0 contracts and may change without backward compatibility. The `@smthrs/*` engine package manifests currently use version `0.1.0` and pin `effect` to exactly `4.0.0-rc.108`, which is a release candidate.
 
 ## Quick start
 

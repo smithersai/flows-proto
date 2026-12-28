@@ -4,6 +4,10 @@
 - **Target:** `https://api.jjhub.tech/api/internal/alerts/incident`
 - **Workloads:** CronJobs `smithers-backend-canary-cheap` and `smithers-playwright-canary`
 - **Repro script:** `canary-alert-webhook.ts`
+- **Script scope:** replays the request made before `a1cdd3de`; it does not run the current
+  canaries, so exit 1 does not mean the fix regressed. Exit 0 means both forms authenticate
+  (not that an alert was delivered), 1 means the defect reproduced, 2 means inconclusive or
+  misconfigured. The output quoted below predates the current verdict wording.
 
 ## Steps
 

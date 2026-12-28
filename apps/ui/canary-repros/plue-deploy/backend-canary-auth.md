@@ -4,6 +4,10 @@
 - **Target:** `https://api.jjhub.tech` (the API `https://canary.smithers.sh` talks to)
 - **Workload:** CronJob `smithers-backend-canary-cheap` in namespace `smithers` (GKE `plue-cluster`)
 - **Repro script:** `backend-canary-auth.ts` (run `bun install` first, then `bun backend-canary-auth.ts`)
+- **Script scope:** replays the signing choice made before `11c279fa`; it does not run the
+  current canary, so exit 1 does not mean the fix regressed. Exit 0 means the API host is
+  accepted, 1 means the mismatch reproduced, 2 means inconclusive. The output quoted below
+  predates the current verdict wording. Run `bun test` to check the script against a stub.
 
 ## Steps
 
