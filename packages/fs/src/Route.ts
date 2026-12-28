@@ -105,7 +105,12 @@ export const load = (route: Route): Effect.Effect<Flow.Any, FsError> =>
       )
     }
     const module = yield* Effect.tryPromise({
-      try: () => import(/* @vite-ignore */ route.sourcePath) as Promise<{ readonly default?: unknown }>,
+      try: async () => {
+        // `import()` takes a URL-like specifier, not a path. `pathToFileURL` also resolves relative paths against
+        // the working directory. It is imported lazily to keep Node built-ins out of the static module graph.
+        const { pathToFileURL } = await import("node:url")
+        return await import(/* @vite-ignore */ pathToFileURL(route.sourcePath).href) as { readonly default?: unknown }
+      },
       catch: (cause) => loadFailed(route, cause)
     })
     const value = module.default

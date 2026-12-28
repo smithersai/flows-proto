@@ -1,7 +1,21 @@
 import { Cause, Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
+import * as Command from "../src/Command.ts"
+import * as FlowInvoker from "../src/FlowInvoker.ts"
 import * as CommandLine from "../src/internal/CommandLine.ts"
 import * as SchemaBridge from "../src/internal/SchemaBridge.ts"
+import type * as Route from "../src/Route.ts"
+
+const markdownRoute = (name: string): Route.Route =>
+  ({ name, segments: name.split("/"), kind: "markdown", description: Option.none() }) as unknown as Route.Route
+
+const callFailure = (name: string) =>
+  Effect.runPromise(
+    Effect.gen(function*() {
+      const commands = yield* Command.make([markdownRoute("review"), markdownRoute("review/list")])
+      return yield* Effect.flip(commands.call(name, {}))
+    }).pipe(Effect.provide(FlowInvoker.layerNoop()))
+  )
 
 describe("Command", () => {
   it("lexes quotes and escapes before parsing flags", async () => {
@@ -36,6 +50,17 @@ describe("Command", () => {
   it("does not evaluate shell syntax", async () => {
     const argv = await Effect.runPromise(CommandLine.lex("review '$HOME' \"$(whoami)\" `uname`"))
     expect(argv).toEqual(["review", "$HOME", "$(whoami)", "`uname`"])
+  })
+
+  it("calls only an exact route name", async () => {
+    // A markdown body fails in `Route.load`, so `unsupported_body` proves the route was selected.
+    expect((await callFailure("review/list")).code).toBe("unsupported_body")
+    expect((await callFailure("review/missing")).code).toBe("unknown_command")
+  })
+
+  it("parses flags named after Object.prototype members", () => {
+    const { options } = CommandLine.parseFlags(["--constructor", "x", "--toString", "a", "--toString", "b"])
+    expect(Object.entries(options)).toEqual([["constructor", "x"], ["toString", ["a", "b"]]])
   })
 
   it("reports unterminated quotes as parse failures", async () => {

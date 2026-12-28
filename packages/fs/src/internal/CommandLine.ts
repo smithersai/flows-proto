@@ -116,7 +116,8 @@ const append = (options: Record<string, unknown>, name: string, value: unknown):
  */
 export const parseFlags = (argv: ReadonlyArray<string>): ParsedFlags => {
   const args: Array<string> = []
-  const options: Record<string, unknown> = {}
+  // No prototype, so a flag such as `--constructor` never reads an inherited member as an earlier value.
+  const options: Record<string, unknown> = Object.create(null)
   let endOfFlags = false
 
   for (let index = 0; index < argv.length; index++) {
