@@ -1,63 +1,119 @@
 # Getting started
 
-This guide runs a typed flow with the in-memory engine. It is the shortest executable path through `@smthrs/flow` and `@smthrs/engine`; it does not provide process-crash durability.
+Run a typed greeting flow in memory. Its execution history lasts for the life of the engine.
 
 ## Prerequisites
 
-Install Node.js 22.19 or newer, then install the engine and Effect:
+Use Node.js 22.19 or newer. Before installing with pnpm, merge these overrides
+into `pnpm-workspace.yaml` so the shared adapter matches the Effect version.
 
-```sh
-pnpm add @smthrs/flow @smthrs/engine effect
+```yaml
+overrides:
+  "@effect/platform-node@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
+  "@effect/platform-bun@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
 ```
 
-For source development in this repository, run `pnpm install` followed by
-`pnpm run check` from the workspace root.
+```sh
+pnpm add @smthrs/flow @smthrs/engine effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108 --save-exact
+```
 
 ## Define and run a flow
 
-```ts
-import { FlowEngine } from "@smthrs/engine"
-import { Flow } from "@smthrs/flow"
-import { Effect, Layer, Schema } from "effect"
+Save this program as `greeting.mts` and run `node greeting.mts`. It prints `Hello, Ada.`
 
-const Greeting = Flow.make("example/Greeting", {
+```ts
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
+import { FlowEngine } from "@smthrs/engine"
+import { Action, Flow, Interpreter } from "@smthrs/flow"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as Schema from "effect/Schema"
+
+const Greet = Action.make("examples/Greet", {
   payload: { name: Schema.String },
   success: Schema.String
 })
 
-const GreetingLayer = Greeting.toLayer(({ name }) =>
-  Effect.succeed(`Hello, ${name}.`)
+const Greeting = Flow.make("examples/Greeting", {
+  payload: { name: Schema.String },
+  success: Schema.String,
+  body: (payload) => Greet.call(payload)
+})
+
+const GreetingLayer = Layer.mergeAll(
+  Greet.toLayer(({ name }) => Effect.succeed(`Hello, ${name}.`)),
+  Interpreter.layer(Greeting)
 ).pipe(
-  Layer.provideMerge(FlowEngine.layerMemory)
+  Layer.provideMerge(Action.layerImplementations),
+  Layer.provideMerge(FlowEngine.layerMemory),
+  Layer.provideMerge(NodeCrypto.layer)
 )
 
 const program = Greeting.execute(
   { name: "Ada" },
   { executionId: "greeting-ada-1" }
-)
+).pipe(Effect.provide(GreetingLayer))
 
-console.log(
-  await Effect.runPromise(program.pipe(Effect.provide(GreetingLayer)))
-)
+Effect.runPromise(program).then(console.log)
 ```
 
-`Flow.make` defines durable schemas and a stable flow tag. `toLayer` registers the handler with whichever `FlowEngine` is supplied. `execute` requires a caller-selected execution ID because this flow did not opt into an idempotency key.
+`Greet.toLayer` supplies the action's implementation. The flow body plans the
+action with `Greet.call`, and `Interpreter.layer` runs that plan. Even in
+memory, the engine needs `NodeCrypto.layer` to identify each step.
 
-## Derive an execution ID
+## Choose an execution ID
 
-Use a flow idempotency key only when identical keys truly mean the same logical execution:
+An explicit `executionId` wins. Omit it and the engine uses the flow tag and
+the flow's `idempotencyKey` if you declared one. Otherwise it asks
+`Flow.CurrentExecutionIds`. By default, the same flow tag and canonical
+payload produce the same ID. Use distinct explicit IDs for independent runs
+with identical inputs.
+
+Use an idempotency key when different inputs identify the same request.
+Replace `greeting.mts` with this version and run it again. It prints `true`
+because `Ada` and `ada` derive the same ID, then prints `Hello, Ada.`
 
 ```ts
-const Greeting = Flow.make("example/Greeting", {
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
+import { FlowEngine } from "@smthrs/engine"
+import { Action, Flow, Interpreter } from "@smthrs/flow"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as Schema from "effect/Schema"
+
+const Greet = Action.make("examples/Greet", {
   payload: { name: Schema.String },
-  success: Schema.String,
-  idempotencyKey: ({ name }) => name.normalize("NFC").toLowerCase()
+  success: Schema.String
 })
 
-const executionId = yield* Greeting.executionId({ name: "Ada" })
+const Greeting = Flow.make("examples/Greeting", {
+  payload: { name: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ name }) => name.normalize("NFC").toLowerCase(),
+  body: (payload) => Greet.call(payload)
+})
+
+const GreetingLayer = Layer.mergeAll(
+  Greet.toLayer(({ name }) => Effect.succeed(`Hello, ${name}.`)),
+  Interpreter.layer(Greeting)
+).pipe(
+  Layer.provideMerge(Action.layerImplementations),
+  Layer.provideMerge(FlowEngine.layerMemory),
+  Layer.provideMerge(NodeCrypto.layer)
+)
+
+const program = Effect.gen(function*() {
+  const first = yield* Greeting.executionId({ name: "Ada" })
+  const second = yield* Greeting.executionId({ name: "ada" })
+  console.log(first === second)
+  return yield* Greeting.execute({ name: "Ada" })
+})
+
+console.log(await Effect.runPromise(program.pipe(Effect.provide(GreetingLayer))))
 ```
 
-An explicit `executionId` always wins. A flow that declares neither takes its ID from the ambient `Flow.CurrentExecutionIds` source, whose default derives one from the flow tag and the payload, so `yield* Greeting.execute({ name: "Ada" })` runs without naming an execution.
+The key normalizes the name for identification only. The action receives the
+original spelling.
 
 ## Choose the next guide
 

@@ -45,8 +45,9 @@ const GreetingLayer = Layer.mergeAll(
 )
 
 /**
- * Runs the flow under a caller-selected execution ID. The flow declares no
- * `idempotencyKey`, so an explicit id is required.
+ * The caller's execution ID takes precedence over a flow's `idempotencyKey`.
+ * This flow declares no key. If we omit the ID, `Flow.CurrentExecutionIds`
+ * defaults to the same ID for the same flow tag and canonical payload.
  */
 export const main: Effect.Effect<string> = Greeting.execute(
   { name: "Ada" },

@@ -2,7 +2,9 @@
 
 Smithers Flows is a durable-execution engine built on Effect. A flow is a typed program whose side effects are recorded in a journal as they happen; when the process running it dies, the next process reads the journal and continues where the record stops.
 
-Effect ships a workflow package of its own; this engine vendors that surface rather than depending on it, and then diverges by being stricter and more cacheable. Upstream derives a run's identity by hashing the flow tag and payload, so unrelated runs with equal payloads silently join; here the caller chooses the execution ID, derivation is opt-in, and a flow with neither dies with a structured defect. Upstream derives a step's identity from its activity's name, so renaming an activity corrupts replay; here step keys are content-addressed over canonical JSON, and a step is keyed by its content, not its name. Upstream retries any interruption ten times by default; here cancellation propagates at once, and only an interrupt explicitly marked as infrastructure consumes a retry policy.
+The engine builds on Effect's workflow API. It identifies steps by their content in canonical JSON and retries interrupted work only when the interruption is marked as an infrastructure failure.
+
+Pass a distinct `executionId` to `execute` when two requests with the same payload should run separately. An explicit ID takes precedence over the flow's optional `idempotencyKey`. Without an explicit ID, the engine derives one from the flow tag and that key if declared. Otherwise it asks `Flow.CurrentExecutionIds`. The default uses the flow tag and canonical payload, so repeating the same request selects the same execution.
 
 ## Release status
 

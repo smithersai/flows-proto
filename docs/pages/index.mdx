@@ -18,18 +18,40 @@ Requires Node.js 22.19 or later.
 
 ### Install the packages
 
+Keep Effect, the Node adapter, and its shared dependency on the same release
+candidate. A newer shared adapter can import modules missing from Effect
+`4.0.0-rc.108`. Set the override before installing.
+
+For pnpm, merge these entries into `pnpm-workspace.yaml`.
+
+```yaml
+overrides:
+  "@effect/platform-node@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
+  "@effect/platform-bun@4.0.0-rc.108>@effect/platform-node-shared": "4.0.0-rc.108"
+```
+
+For npm or Bun, merge this override into the root `package.json`.
+
+```json
+{
+  "overrides": {
+    "@effect/platform-node-shared": "4.0.0-rc.108"
+  }
+}
+```
+
 :::code-group
 
 ```bash [pnpm]
-pnpm add @smthrs/flow @smthrs/engine effect
+pnpm add @smthrs/flow @smthrs/engine effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108 --save-exact
 ```
 
 ```bash [npm]
-npm install @smthrs/flow @smthrs/engine effect
+npm install @smthrs/flow @smthrs/engine effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108 --save-exact
 ```
 
 ```bash [bun]
-bun add @smthrs/flow @smthrs/engine effect
+bun add @smthrs/flow @smthrs/engine effect@4.0.0-rc.108 @effect/platform-node@4.0.0-rc.108 --exact
 ```
 
 :::
@@ -45,13 +67,13 @@ import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 
 // The atom that does the work: schemas and a tag, no code.
-export const Greet = Action.make("example/Greet", {
+export const Greet = Action.make("examples/Greet", {
   payload: { name: Schema.String },
   success: Schema.String
 })
 
 // The composite: a pure body that names the atom instead of calling it.
-export const Greeting = Flow.make("example/Greeting", {
+export const Greeting = Flow.make("examples/Greeting", {
   payload: { name: Schema.String },
   success: Schema.String,
   body: (payload) => Greet.call(payload)
