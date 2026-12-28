@@ -1,6 +1,6 @@
 # Release runbook: publishing the flows engine train
 
-Scope: the 23 packages with `smthrs.group === "engine"`. The agent-group
+This runbook covers the non-private packages with `smthrs.group === "engine"`. The agent-group
 packages (`@smthrs/cli`, `@smthrs/control`, and the rest) are a separate release
 surface and are not published by `.github/workflows/release.yml`.
 
@@ -128,3 +128,17 @@ npm versions are immutable. Do not try to republish a version.
   0.1.0-next.1"`, then repeat from step 1 with the next version.
 - Partial publish (some names landed, the run died): fix, re-push the same tag.
   The publish loop leaves published versions in place and continues.
+
+## Checking the release plan
+
+From the repository root, run `node scripts/pack-release.mjs --names` to list the packages in publication order. Use `--list` for the corresponding directories. The [packing tests](../scripts/pack-release.test.mjs) compare both outputs with workspace metadata and check the order against runtime and peer dependencies.
+
+The [rehearsal tests](../scripts/release-rehearsal.test.mjs) check the workflow’s dry-run default. The [version tests](../scripts/set-release-version.test.mjs) check that changing the release version updates exact internal ranges while preserving third-party ranges.
+
+Run all three suites without publishing anything.
+
+```sh
+node --test --test-concurrency=1 scripts/release-rehearsal.test.mjs scripts/set-release-version.test.mjs scripts/pack-release.test.mjs
+```
+
+Update this guide when a linked test changes. [Smithers dependency checks](https://github.com/smithersai/action/blob/201f5da6e2334d60b13ad220f33c391a5403cbab/docs/impact.md)

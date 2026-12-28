@@ -1,0 +1,7 @@
+{
+  "docs/release-runbook.md": [
+    "scripts/release-rehearsal.test.mjs",
+    "scripts/set-release-version.test.mjs",
+    "scripts/pack-release.test.mjs"
+  ]
+}
