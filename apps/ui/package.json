@@ -6,9 +6,9 @@
   "scripts": {
     "postinstall": "node scripts/ensure-devkit.mjs --soft",
     "devkit": "node scripts/ensure-devkit.mjs",
-    "start": "node scripts/ensure-devkit.mjs && vite build --configLoader runner && electrobun dev",
+    "start": "pnpm run build:web && electrobun dev",
     "dev": "electrobun dev --watch",
-    "build:web": "node scripts/ensure-devkit.mjs && vite build --configLoader runner",
+    "build:web": "node scripts/ensure-devkit.mjs && vite build --configLoader runner && node --experimental-vm-modules ../../bench/frontend.mjs",
     "build:native": "pnpm run build:web && electrobun build",
     "build": "pnpm run build:native",
     "typecheck": "node scripts/ensure-devkit.mjs && tsc --noEmit",
