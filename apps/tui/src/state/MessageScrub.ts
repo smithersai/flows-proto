@@ -48,6 +48,25 @@ const isToolEcho = (blob: string): boolean => {
   }
 }
 
+/** Include an echo-only line or the duplicate separator at an inline echo. */
+const echoRange = (text: string, start: number, end: number): [number, number] => {
+  let left = start
+  let right = end
+  while (text[left - 1] === " " || text[left - 1] === "\t") left -= 1
+  while (text[right] === " " || text[right] === "\t") right += 1
+  const startsLine = left === 0 || text[left - 1] === "\n"
+  const endsLine = right === text.length || text[right] === "\n" || text.startsWith("\r\n", right)
+
+  if (startsLine && endsLine) {
+    if (right < text.length) return [left, right + (text[right] === "\r" ? 2 : 1)]
+    if (left === 0) return [0, right]
+    return [left - (text[left - 2] === "\r" ? 2 : 1), right]
+  }
+  if (endsLine) return [left, right]
+  // Keep the original indentation and any spacing outside the join.
+  return [start, startsLine || left < start ? right : end]
+}
+
 export const scrubToolEcho = (text: string): string => {
   let out = text
   for (const starter of TOOL_ECHO_STARTS) {
@@ -55,13 +74,13 @@ export const scrubToolEcho = (text: string): string => {
     while (cursor !== -1) {
       const end = balancedEnd(out, cursor)
       if (end !== undefined && isToolEcho(out.slice(cursor, end))) {
-        out = `${out.slice(0, cursor)}${out.slice(end)}`
-        cursor = out.indexOf(starter, cursor)
+        const [from, to] = echoRange(out, cursor, end)
+        out = out.slice(0, from) + out.slice(to)
+        cursor = out.indexOf(starter, from)
       } else {
         cursor = out.indexOf(starter, cursor + 1)
       }
     }
   }
-  // Collapse the seams a removal leaves behind, without touching real prose.
-  return out.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim()
+  return out
 }
