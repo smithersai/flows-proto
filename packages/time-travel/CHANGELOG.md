@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Rewind rejects empty continuation pages and stops on detached child read
+  errors. A confirmed missing child still produces a warning.
 - Rewind now rolls back each handler receipt once when a workspace snapshot
   or restore fails and records any cleanup failure in the audit.
 - Kept fork history separate from the original run's children, checked live
