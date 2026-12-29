@@ -16,12 +16,15 @@ import dagre from "dagre"
 import "@xyflow/react/dist/style.css"
 import {
   Background,
+  BaseEdge,
   Controls,
   Handle,
   MiniMap,
   Position,
   ReactFlow,
+  SmoothStepEdge,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps
 } from "@xyflow/react"
@@ -61,6 +64,33 @@ export type TargetFlowNodeData = {
 }
 export type TargetFlowNode = Node<TargetFlowNodeData, "targetNode">
 
+type TargetEdge = Edge<{
+  readonly kind: GraphEdge["kind"]
+  readonly critical: boolean
+  readonly via: ReadonlyArray<{ x: number; y: number }>
+}>
+
+/**
+ * A direct smooth step can cut through a target in an intermediate rank.
+ * Keep Dagre's interior waypoints, but attach to the actual side handles.
+ * Its first and last points may instead lie on a card's top or bottom.
+ */
+const RankedEdge = (props: EdgeProps<TargetEdge>) => {
+  const { data, sourceX, sourceY, targetX, targetY, id, style, interactionWidth } = props
+  const via = data?.via
+  if (!via?.length) return <SmoothStepEdge {...props} />
+  const path = [
+    `M ${sourceX} ${sourceY}`,
+    `H ${via[0].x}`,
+    ...via.map(({ x, y }) => `L ${x} ${y}`),
+    `V ${targetY}`,
+    `H ${targetX}`
+  ].join(" ")
+  return <BaseEdge id={id} path={path} style={style} interactionWidth={interactionWidth} />
+}
+
+const edgeTypes = { ranked: RankedEdge }
+
 /** The critical path as an edge set: consecutive labels, walk order dependency-first, root last. */
 export const criticalEdgeIds = (path: ReadonlyArray<string>): ReadonlySet<string> => {
   const ids = new Set<string>()
@@ -86,7 +116,7 @@ export const layoutTargetGraph = (
     readonly focus?: GraphNodeFocus
     readonly criticalPath?: ReadonlyArray<string>
   }
-): { readonly nodes: Array<TargetFlowNode>; readonly edges: Array<Edge> } => {
+): { readonly nodes: Array<TargetFlowNode>; readonly edges: Array<TargetEdge> } => {
   const needle = (options.filter ?? "").trim().toLowerCase()
   const visible = graph.nodes.filter((node) => {
     if (!options.showPrivate && node.private) return false
@@ -137,18 +167,19 @@ export const layoutTargetGraph = (
     }
   })
 
-  const flowEdges: Array<Edge> = edges.map((edge) => {
+  const flowEdges: Array<TargetEdge> = edges.map((edge) => {
     const id = `${edge.from}->${edge.to}`
+    const via = layout.edge(edge.from, edge.to).points.slice(1, -1)
     return {
       id,
       source: edge.from,
       target: edge.to,
-      type: "smoothstep",
+      type: via.length > 1 ? "ranked" : "smoothstep",
       className: "graph-edge",
-      data: { kind: edge.kind, critical: critical.has(id) },
+      data: { kind: edge.kind, critical: critical.has(id), via },
       style: {
         strokeDasharray: edge.kind === "gates" ? "7 4" : edge.kind === "services" ? "2 4" : undefined,
-        strokeWidth: edge.kind === "deps" ? 1 : critical.has(id) ? 3 : 1.6
+        strokeWidth: critical.has(id) ? 3 : edge.kind === "deps" ? 1 : 1.6
       }
     }
   })
@@ -359,6 +390,9 @@ export const GraphCardBody = ({
           }),
     [graph, showPrivate, search, timings, focusModel, run]
   )
+  // React Flow fits on mount. Refit a changed layout, but keep the user's
+  // pan and zoom across focus, plan facts, and live run overlays.
+  const layoutKey = JSON.stringify(laidOut.nodes.map(({ id, position }) => [id, position.x, position.y]))
   const drawerNode = graph?.nodes.find((node) => node.label === focusLabel)
 
   if (status === "pending") return <p className="smithers-card-note">Loading the target graph…</p>
@@ -410,9 +444,11 @@ export const GraphCardBody = ({
             <EmptyState description="No targets match this view." /> :
             (
               <ReactFlow
+                key={layoutKey}
                 nodes={laidOut.nodes}
                 edges={laidOut.edges}
                 nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
                 fitView
                 fitViewOptions={{ padding: 0.15 }}
                 minZoom={0.2}

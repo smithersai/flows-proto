@@ -35,7 +35,7 @@ const command = async (page: Page, text: string): Promise<void> => {
   await page.getByTestId("composer-send").click()
 }
 
-test.beforeEach(async ({ page }) => {
+test("every target-graph card renders against the fixture stream", async ({ page }) => {
   await page.addInitScript((flag) => {
     try {
       window.localStorage.clear()
@@ -45,9 +45,6 @@ test.beforeEach(async ({ page }) => {
       // Storage the browser refuses is the flag off, and the spec skips below.
     }
   }, FIXTURE_FLAG)
-})
-
-test("every target-graph card renders against the fixture stream", async ({ page }) => {
   test.skip(!existsSync(FIXTURE_REPO), `${FIXTURE_REPO} is not on this machine`)
   await page.goto("/")
 
@@ -68,6 +65,36 @@ test("every target-graph card renders against the fixture stream", async ({ page
    * zero — 82 nodes in the DOM, an empty card on screen. Assert the pane has
    * real height and that a node's box actually lands inside the canvas.
    */
+  // A connection may run off the viewport, but it must not disappear behind
+  // another target. Measure the painted SVG path in the same space as cards.
+  const paths = graph.locator(".react-flow__edge-path")
+  await expect(paths).toHaveCount(94)
+  const occluded = await graph.evaluate((root) => {
+    const nodes = Array.from(root.querySelectorAll<HTMLElement>(".react-flow__node"), (node) => ({
+      id: node.dataset.id,
+      box: node.getBoundingClientRect()
+    }))
+    const failures: string[] = []
+    for (const path of root.querySelectorAll<SVGPathElement>(".react-flow__edge-path")) {
+      const id = path.closest(".react-flow__edge")?.getAttribute("data-id")
+      const matrix = path.getScreenCTM()
+      if (!id || !matrix) throw new Error("Missing graph edge geometry")
+      const [source, target] = id.split("->")
+      const others = nodes.filter((node) => node.id !== source && node.id !== target)
+      const length = path.getTotalLength()
+      for (let distance = 0; distance < length; distance += 4) {
+        const { x, y } = path.getPointAtLength(distance).matrixTransform(matrix)
+        const hit = others.find(({ box }) => x > box.left && x < box.right && y > box.top && y < box.bottom)
+        if (hit) {
+          failures.push(`${id} crosses ${hit.id}`)
+          break
+        }
+      }
+    }
+    return failures
+  })
+  expect(occluded).toEqual([])
+
   const pane = graph.locator(".react-flow")
   const paneBox = await pane.boundingBox()
   const canvasBox = await graph.locator(".graph-card-canvas").boundingBox()
@@ -127,4 +154,66 @@ test("every target-graph card renders against the fixture stream", async ({ page
   const ci = card(page, "ci-matrix")
   await expect(ci).toBeVisible({ timeout: 30_000 })
   await shoot(ci, "ci-matrix-card")
+})
+
+test("graph filters refit visible nodes and keep the viewport on focus and replay", async ({ page }) => {
+  // The force capture lacks private nodes and critical deps edges. Exercise the
+  // same app routes with enough helpers to push a filtered row off the old view.
+  const repoId = "graph-test"
+  const root = "//:match"
+  const dependency = "//:matchInput"
+  const nodes = [
+    root,
+    dependency,
+    ...Array.from({ length: 32 }, (_, i) => `//:other${i}`),
+    ...Array.from({ length: 32 }, (_, i) => `//:matchPrivate${i}`)
+  ].map((label) => ({
+    label, name: label.slice(3), package: "//", kinds: [], rule: "Shell.Test", private: label.includes("Private")
+  }))
+  const edges = [{ from: root, to: dependency, kind: "deps" }]
+  await page.route("**/api/targets/graph", (route) =>
+    route.fulfill({ json: { repoId, nodes, edges, generatedAt: new Date(0).toISOString(), durationMs: 0, warnings: [] } })
+  )
+  const run = { runId: "test-run", repoId, label: root, status: "done", startedAt: 0, endedAt: 2 }
+  const summary = {
+    total: 2, hit: 0, ran: 2, failed: 0, skipped: 0, durationMs: 2, ok: true, criticalPath: [dependency, root]
+  }
+  await page.route("**/api/targets/runs/replay", (route) =>
+    route.fulfill({ json: { run, events: [{ type: "summary", at: 2, summary }] } })
+  )
+
+  await page.goto("/")
+  await command(page, `/target.graph ${repoId}`)
+  const graph = card(page, "graph")
+  const search = graph.getByRole("searchbox")
+  const privateNodes = graph.getByRole("checkbox", { name: "Private nodes" })
+  const match = graph.locator(`[data-label="${root}"]`)
+  const edge = graph.locator(".react-flow__edge-path")
+  await expect(edge).toHaveCSS("stroke-width", "1px")
+  const view = graph.locator(".react-flow__viewport")
+  const transform = () => view.evaluate((node) => getComputedStyle(node).transform)
+
+  await search.fill("match")
+  await expect(graph.locator(".graph-node")).toHaveCount(2)
+  await expect(match).toBeInViewport({ ratio: 0.95 })
+  const fitted = await transform()
+  await privateNodes.check()
+  await expect(graph.locator(".graph-node")).toHaveCount(34)
+  await expect.poll(transform).not.toBe(fitted)
+  await privateNodes.uncheck()
+  await expect(view).toHaveCSS("transform", fitted)
+  await expect(match).toBeInViewport({ ratio: 0.95 })
+
+  await graph.locator(".react-flow__controls-zoomout").click()
+  await expect.poll(transform).not.toBe(fitted)
+  const zoomed = await transform()
+  await search.fill("MATCH ")
+  await expect(view).toHaveCSS("transform", zoomed)
+  await match.click()
+  await expect(match).toHaveAttribute("data-focus", "root")
+  await expect(view).toHaveCSS("transform", zoomed)
+  await command(page, `/target.runs.select ${repoId} ${run.runId}`)
+  await expect(match).toHaveAttribute("data-critical", "true")
+  await expect(edge).toHaveCSS("stroke-width", "3px")
+  await expect(view).toHaveCSS("transform", zoomed)
 })

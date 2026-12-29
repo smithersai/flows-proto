@@ -107,11 +107,17 @@ describe("the fixture graph's layout", () => {
     expect(helper?.getAttribute("data-private")).toBe("true")
   })
 
-  test("the deps edge kind draws thin and solid", () => {
+  test("deps edges stay solid and thicken only on the critical path", () => {
     const laidOut = layoutTargetGraph(WITH_PRIVATE, { showPrivate: true })
     const deps = laidOut.edges.find((edge) => edge.data?.kind === "deps")
     expect(deps?.style?.strokeWidth).toBe(1)
     expect(deps?.style?.strokeDasharray).toBeUndefined()
+
+    const criticalPath = ["//src:__private_Overlay_4", "//src:typeCheck"]
+    const critical = layoutTargetGraph(WITH_PRIVATE, { showPrivate: true, criticalPath })
+    const chain = critical.edges.find((edge) => edge.data?.kind === "deps" && edge.data.critical)
+    expect(chain?.style?.strokeWidth).toBe(3)
+    expect(chain?.style?.strokeDasharray).toBeUndefined()
   })
 
   test("focus highlights deps() ∪ rdeps() and fades the rest", () => {
