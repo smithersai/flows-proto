@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect"
 import { execFile } from "node:child_process"
+import { once } from "node:events"
 import * as Fs from "node:fs/promises"
+import * as Net from "node:net"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -671,41 +673,41 @@ describe("LlmLint.review resource and filesystem boundaries", () => {
 
   it.skipIf(process.platform === "win32")("kills the model process group when its effect is interrupted", async () => {
     await write("src/a.ts", "export const a = 3\n")
-    const started = NodePath.join(root, "model-started")
-    const marker = NodePath.join(root, "escaped-after-interrupt")
-    const childProgram = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x"), 250)`
-    const executable = await scriptCli(
-      "interrupt-tree",
-      `import { spawn } from "node:child_process"\n` +
-        `import { writeFileSync } from "node:fs"\n` +
-        "process.stdin.resume()\n" +
-        `writeFileSync(${JSON.stringify(started)}, "x")\n` +
-        `spawn(process.execPath, ["-e", ${JSON.stringify(childProgram)}], { stdio: "ignore" })\n` +
-        "setInterval(() => undefined, 1_000)"
-    )
+    // The grandchild owns the connection. Wait for it to exist before
+    // interrupting and observe the OS closing it when the group dies.
+    const server = Net.createServer()
     const controller = new AbortController()
-    const running = Effect.runPromise(
-      LlmLint.review({ workspaceRoot: root, executable }, payload()),
-      { signal: controller.signal }
-    )
-    // Booting the fake model CLI is a node process spawn plus a module load.
-    // On a machine running the whole workspace test matrix at once that takes
-    // seconds, so the wait is a deadline well inside the 30 s test timeout
-    // rather than a fixed attempt count; it still returns the moment the
-    // marker lands.
-    const startedBy = Date.now() + 20_000
-    while (Date.now() < startedBy) {
-      if (await Fs.stat(started).then(() => true, () => false)) break
-      await new Promise((resolve) => setTimeout(resolve, 10))
+    let peer: Net.Socket | undefined
+    try {
+      server.listen(0, "127.0.0.1")
+      await once(server, "listening")
+      const address = server.address()
+      if (address === null || typeof address === "string") throw new Error("Missing fixture port")
+      const childProgram = `require("node:net").connect(${address.port}, "127.0.0.1")`
+      const executable = await scriptCli(
+        "interrupt-tree",
+        `import { spawn } from "node:child_process"\n` +
+          "process.stdin.resume()\n" +
+          `spawn(process.execPath, ["-e", ${JSON.stringify(childProgram)}], { stdio: "ignore" })\n` +
+          "setInterval(() => undefined, 1_000)"
+      )
+      const connected = once(server, "connection", { signal: AbortSignal.timeout(20_000) })
+      const running = Effect.runPromiseExit(
+        LlmLint.review({ workspaceRoot: root, executable }, payload()),
+        { signal: controller.signal }
+      )
+      const [connection] = await connected
+      peer = connection as Net.Socket
+      expect(peer.destroyed).toBe(false)
+      const closed = once(peer, "close", { signal: AbortSignal.timeout(5_000) })
+      controller.abort()
+      await closed
+      expect((await running)._tag).toBe("Failure")
+    } finally {
+      controller.abort()
+      peer?.destroy()
+      server.close()
     }
-    expect(await Fs.stat(started).then(() => true, () => false)).toBe(true)
-    controller.abort()
-    await running.catch(() => undefined)
-    // The escaped grandchild writes its marker 250 ms after it is spawned, so
-    // the settle window has to outlast that timer under load for the absence
-    // of the marker to prove the process group was killed.
-    await new Promise((resolve) => setTimeout(resolve, 1_500))
-    await expect(Fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("withholds configured and built-in cache credentials from the model", async () => {
