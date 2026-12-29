@@ -235,7 +235,9 @@ export const makeFileSystem = (
               // one, and reporting it would name a path nothing can read.
               Effect.orElseSucceed(() => "Unknown" as const)
             )
-            if (info === "File") paths.push(`flows/${id}/${relative}`)
+            // Saved flows use slash-delimited names. A backslash is a
+            // literal filename character when the injected host is POSIX.
+            if (info === "File") paths.push(`flows/${id}/${relative.replaceAll(path.sep, "/")}`)
           }
         }
         return listPaths(paths)

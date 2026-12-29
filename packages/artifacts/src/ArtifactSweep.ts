@@ -148,19 +148,22 @@ export const makeFileSystem = (
           : Effect.fail(hostFailure(cause))
       )
     )
-    const blobs: Array<BlobStat> = []
+    // Recursive listings use the host separator. A backslash can also
+    // be a literal POSIX filename character, so always stat the path the
+    // store writes and count it only once, even if both spellings appear.
+    const candidates = new Set<string>()
     for (const entry of entries) {
-      if (entry.includes(".tmp-")) continue
-      const separator = entry.indexOf("/")
-      if (separator === -1) continue
-      const fan = entry.slice(0, separator)
-      const digest = entry.slice(separator + 1)
-      if (!/^[0-9a-f]{64}$/.test(digest) || fan !== digest.slice(0, 2)) continue
+      if (entry[2] !== "/" && entry[2] !== "\\") continue
+      const digest = entry.slice(3)
+      if (/^[0-9a-f]{64}$/.test(digest) && digest.startsWith(entry.slice(0, 2))) candidates.add(digest)
+    }
+    const blobs: Array<BlobStat> = []
+    for (const digest of candidates) {
       // The stat is per-candidate and tolerant: a blob another process
       // removed between the listing and here simply is not in the
       // inventory, and one whose mtime the host cannot report offers no
       // age evidence, so the sweep must never judge it.
-      const info = yield* fs.stat(`${directory}/${entry}`).pipe(Effect.option)
+      const info = yield* fs.stat(blobPath(digest)).pipe(Effect.option)
       if (Option.isNone(info) || info.value.type !== "File") continue
       const mtime = Option.getOrUndefined(info.value.mtime)
       if (mtime === undefined) continue

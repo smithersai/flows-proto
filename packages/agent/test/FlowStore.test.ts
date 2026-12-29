@@ -8,7 +8,7 @@
  */
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, FileSystem, Layer, Path } from "effect"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -140,6 +140,26 @@ describe("FlowStore.layerFileSystem", () => {
     expect(await onDisk(directory, (store) => store.list())).toStrictEqual(Exit.succeed([
       { id: "triage", files: ["flows/triage/fixtures/triage.json", "flows/triage/flow.e2e.ts", "flows/triage/flow.ts"] }
     ]))
+  })
+
+  it.each([
+    { dialect: "Windows", layer: NodePath.layerWin32, expected: "cases/one/two.json" },
+    { dialect: "POSIX", layer: NodePath.layerPosix, expected: "cases\\one\\two.json" }
+  ])("uses $dialect separators only for host paths", async ({ expected, layer }) => {
+    const result = await Effect.gen(function*() {
+      const path = yield* Path.Path
+      const native = yield* FileSystem.FileSystem
+      const fs = FileSystem.makeNoop({
+        readDirectory: (directory) =>
+          Effect.succeed(directory === path.join("root", "flows") ? ["triage"] : ["cases\\one\\two.json"]),
+        stat: (file) => {
+          expect(file).toBe(path.join("root", "flows", "triage", "cases\\one\\two.json"))
+          return native.stat(import.meta.filename)
+        }
+      })
+      return yield* FlowStore.makeFileSystem(fs, path, "root").list()
+    }).pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer), Effect.runPromise)
+    expect(result).toStrictEqual([{ id: "triage", files: [`flows/triage/${expected}`] }])
   })
 
   it("reports nothing for a root that holds no flows yet", async () => {

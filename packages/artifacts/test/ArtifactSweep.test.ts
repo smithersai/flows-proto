@@ -175,6 +175,37 @@ describe("inventory", () => {
       ])
     }))
 
+  it.effect("reads a Windows listing through the same path the writer used", () =>
+    Effect.gen(function*() {
+      const host = memoryFs({ seed: { [blobPath]: artifact }, mtimes: { [blobPath]: 1_000 } })
+      const entry = `${digest.slice(0, 2)}\\${digest}`
+      const fs = FileSystem.makeNoop({
+        readDirectory: () => Effect.succeed([entry]),
+        stat: host.fs.stat
+      })
+      expect(yield* ArtifactSweep.makeFileSystem(fs).inventory).toEqual([
+        { digest, modifiedAtMs: 1_000, sizeBytes: bytes(artifact).length }
+      ])
+    }))
+
+  it.effect("ignores literal backslash names alongside the POSIX fanout", () =>
+    Effect.gen(function*() {
+      const literal = (key: string) => `.flows/objects/${key.slice(0, 2)}\\${key}`
+      const host = memoryFs({
+        seed: {
+          [literal(digest)]: "unrelated",
+          [literal(otherDigest)]: "foreign",
+          [literal("a".repeat(64))]: "also foreign",
+          [blobPath]: artifact
+        },
+        directories: [`aa/${"a".repeat(64)}`],
+        mtimes: { [blobPath]: 1_000 }
+      })
+      expect(yield* ArtifactSweep.makeFileSystem(host.fs).inventory).toEqual([
+        { digest, modifiedAtMs: 1_000, sizeBytes: bytes(artifact).length }
+      ])
+    }))
+
   it.effect("reports an empty inventory when the store never published", () =>
     Effect.gen(function*() {
       const host = memoryFs()
