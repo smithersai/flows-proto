@@ -16,7 +16,7 @@ import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner
 import { mkdtemp, rm } from "node:fs/promises"
 import * as NodeFsPromises from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { relative } from "node:path"
+import { isAbsolute, join, relative, resolve } from "node:path"
 import { vi } from "vitest"
 import * as BrowserChildProcessSpawner from "../src/BrowserChildProcessSpawner/index.ts"
 import * as BrowserFileSystem from "../src/BrowserFileSystem/index.ts"
@@ -49,7 +49,13 @@ const stub = (
 
 const ok = (stdout = "", stderr = "", exitCode = 0) => async () => ({ stdout, stderr, exitCode })
 
-const join = (...segments: ReadonlyArray<string>): string => segments.join("/")
+// These fixtures pass real Node paths to fs.access. Resolve that same
+// spelling on the host, including a Windows temp drive distinct from cwd.
+// The simulated tab below still uses the browser's POSIX resolver.
+const hostPaths = Layer.effect(
+  Path.Path,
+  Effect.map(Path.Path, (path) => ({ ...path, resolve }))
+).pipe(Layer.provide(Path.layer))
 
 let root: string
 
@@ -63,7 +69,7 @@ afterAll(async () => {
 
 const layerOf = (bash: BrowserChildProcessSpawner.JustBashLike) =>
   BrowserChildProcessSpawner.layer(bash).pipe(
-    Layer.provide(Layer.mergeAll(BrowserFileSystem.layer(NodeFsPromises), Path.layer))
+    Layer.provide(Layer.mergeAll(BrowserFileSystem.layer(NodeFsPromises), hostPaths))
   )
 
 const run = <A, E>(
@@ -234,7 +240,8 @@ describe("BrowserChildProcessSpawner", () => {
   it.effect("resolves a relative cwd against the Node process cwd", () =>
     Effect.gen(function*() {
       const { bash, calls } = stub(ok())
-      const relativeCwd = relative(process.cwd(), root)
+      const relativeCwd = relative(process.cwd(), import.meta.dirname) || "."
+      expect(isAbsolute(relativeCwd)).toBe(false)
 
       yield* run(
         bash,
@@ -244,10 +251,7 @@ describe("BrowserChildProcessSpawner", () => {
         )
       )
 
-      // Effect's POSIX Path layer consults globalThis.process.cwd() under Node.
-      // A real browser tab has no process, so callers should pass an absolute
-      // virtual cwd when they need the same resolution on a mounted filesystem.
-      expect(calls[0]?.cwd).toBe(root)
+      expect(calls[0]?.cwd).toBe(import.meta.dirname)
     }))
 
   it.effect("rejects an unresolvable relative cwd in a tab before calling the interpreter", () =>

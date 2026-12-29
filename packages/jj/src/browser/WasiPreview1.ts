@@ -896,7 +896,14 @@ export const make = (options: WasiPreview1Options): WasiPreview1 => {
 
   const pathRemoveDirectory = (fd: number, ptr: number, len: number): number => {
     const target = resolvePath(fd, ptr, len)
-    fs.rmdirSync(target.hostPath)
+    try {
+      fs.rmdirSync(target.hostPath)
+    } catch (cause) {
+      // Windows rmdir reports ENOENT for an existing regular file. Resolve
+      // that ambiguity only on failure and never follow the final symlink.
+      if (codeOf(cause) === "ENOENT" && !fs.lstatSync(target.hostPath).isDirectory()) return Errno.notdir
+      throw cause
+    }
     return Errno.success
   }
 

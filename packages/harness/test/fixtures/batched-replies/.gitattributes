@@ -1,0 +1,2 @@
+# Preserve the recorded reply bytes, including the newlines around cell fences.
+*.md text eol=lf

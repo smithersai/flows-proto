@@ -878,6 +878,27 @@ describe("WasiPreview1 read/write/seek", () => {
 })
 
 describe("WasiPreview1 directories", () => {
+  it("distinguishes a regular file from a missing directory when rmdir reports ENOENT for both", () => {
+    const root = freshDir()
+    fsModule.writeFileSync(join(root, "file"), "keep")
+    const h = host({
+      root,
+      fs: {
+        ...nodeFs,
+        rmdirSync: () => {
+          throw codeError("ENOENT")
+        }
+      }
+    })
+    const remove = (name: string) => {
+      const path = h.str(PATH_A, name)
+      return h.sys.path_remove_directory!(3, path.ptr, path.len)
+    }
+    expect(remove("/file")).toBe(E.notdir)
+    expect(remove("/missing")).toBe(E.noent)
+    expect(fsModule.readFileSync(join(root, "file"), "utf8")).toBe("keep")
+  })
+
   it("creates, renames, and removes directory entries with faithful errno", () => {
     const root = freshDir()
     const h = host({ root })
