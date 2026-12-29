@@ -41,6 +41,10 @@ value, an absolute path, and any `..` segment fail the command.
 When the declaration sets `gitignored: true`, the command first ensures the
 root `.gitignore` carries an entry for the directory, creating the file when it
 is absent and leaving it alone when an equivalent entry is already there.
+If opening an existing `.gitignore` fails, the command reports the read
+error and preserves the file. A denied read of `BUILD.ts` also stops the
+command. Check read access for the account running the build before
+retrying. A missing declaration can use defaults. An unreadable one cannot.
 
 Discovery never lists a path inside the directory, so its content cannot feed
 input discovery or a digest, and the directory name itself never enters a cache

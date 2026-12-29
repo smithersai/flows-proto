@@ -47,6 +47,10 @@ vi.mock("node:child_process", () => ({
   ): void => callback(gitResult.error, gitResult.stdout, gitResult.stderr)
 }))
 
+// Windows chmod controls the read-only attribute. Root may still read mode 000.
+// WorkspaceRead.test.ts exercises denied opens on every platform.
+const canDenyReadWithMode = process.platform !== "win32" && process.getuid?.() !== 0
+
 let root: string
 
 const write = async (relative: string, text: string): Promise<void> => {
@@ -390,8 +394,7 @@ describe("ensureGitignored", () => {
    * one holding the entry alone, silently discarding whatever it held. Only
    * ENOENT means absent now.
    */
-  it("fails instead of overwriting a file it cannot read", async () => {
-    if (process.getuid?.() === 0) return
+  it.runIf(canDenyReadWithMode)("fails instead of overwriting a file it cannot read", async () => {
     await write(".gitignore", "/dist/\n")
     const path = NodePath.join(root, ".gitignore")
     await Fs.chmod(path, 0o000)
@@ -698,8 +701,7 @@ describe("BUILD.ts admission", () => {
    * BUILD.ts" for every failure. A workspace whose root declaration this
    * process could not read silently ran under the default configuration.
    */
-  it("fails on a root BUILD.ts it cannot read", async () => {
-    if (process.getuid?.() === 0) return
+  it.runIf(canDenyReadWithMode)("fails on a root BUILD.ts it cannot read", async () => {
     await write("BUILD.ts", buildFile(`{ cacheDirectory: "build/cache" }`))
     const path = NodePath.join(root, "BUILD.ts")
     await Fs.chmod(path, 0o000)
