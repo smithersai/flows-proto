@@ -20,9 +20,11 @@ const at = (relative: string): string => NodePath.join(root, relative)
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
 
-const unprivileged = process.getuid?.() !== 0
-
 const posixOnly = process.platform !== "win32"
+
+// Windows chmod sets the read-only flag. Only unprivileged POSIX users
+// reliably lose read access with mode 000. Exercise the I/O errors everywhere.
+const canDenyReadWithMode = posixOnly && process.getuid?.() !== 0
 
 beforeEach(async () => {
   root = await Fs.mkdtemp(NodePath.join(Os.tmpdir(), "smthrs-input-"))
@@ -287,7 +289,7 @@ describe("Input.expandGlob", () => {
    * that should have excluded generated output excluded nothing and pulled it
    * into key material instead.
    */
-  it.runIf(unprivileged)("fails on a .gitignore it cannot read", async () => {
+  it.runIf(canDenyReadWithMode)("fails on a .gitignore it cannot read", async () => {
     await write(".gitignore", "src/nested/\n")
     await Fs.chmod(at(".gitignore"), 0o000)
     try {
@@ -295,6 +297,16 @@ describe("Input.expandGlob", () => {
     } finally {
       await Fs.chmod(at(".gitignore"), 0o600).catch(() => undefined)
     }
+  })
+
+  it("propagates a denied .gitignore open during glob expansion", async () => {
+    await write(".gitignore", "src/nested/\n")
+    const denied = Object.assign(new Error("cannot open .gitignore"), { code: "EACCES" })
+    const io: SafeFs.Io = {
+      ...SafeFs.defaultIo,
+      open: (path) => NodePath.basename(path) === ".gitignore" ? Promise.reject(denied) : SafeFs.defaultIo.open(path)
+    }
+    await expect(Input.expandGlob(root, "", "**/*.ts", { io })).rejects.toBe(denied)
   })
 
   it("fails on a .gitignore that is not valid UTF-8", async () => {
@@ -312,7 +324,17 @@ describe("Input.expandGlob", () => {
     await expect(Input.expandGlob(root, "", "**/*.ts")).rejects.toThrow(/not a regular file/)
   })
 
-  it.runIf(unprivileged)("fails on a directory it cannot list", async () => {
+  it("propagates a denied listing of a nested source directory", async () => {
+    const denied = Object.assign(new Error("cannot list nested"), { code: "EACCES" })
+    const io: SafeFs.Io = {
+      ...SafeFs.defaultIo,
+      readdir: (path, limit) =>
+        NodePath.basename(path) === "nested" ? Promise.reject(denied) : SafeFs.defaultIo.readdir(path, limit)
+    }
+    await expect(Input.expandGlob(root, "", "**/*.ts", { io })).rejects.toBe(denied)
+  })
+
+  it.runIf(canDenyReadWithMode)("fails on a directory it cannot list", async () => {
     await Fs.chmod(at("src/nested"), 0o000)
     try {
       await expect(Input.expandGlob(root, "", "**/*.ts")).rejects.toMatchObject({ code: "EACCES" })

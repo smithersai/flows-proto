@@ -12,7 +12,14 @@ import * as Os from "node:os"
 import * as NodePath from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as Target from "../src/Target.ts"
-import { measureOutput, measureOutputs, OutputError, readOutputManifest, verifyOutputs } from "../src/ToolBuild.ts"
+import {
+  defaultCaptureIo,
+  measureOutput,
+  measureOutputs,
+  OutputError,
+  readOutputManifest,
+  verifyOutputs
+} from "../src/ToolBuild.ts"
 
 let root: string
 let outside: string
@@ -130,7 +137,21 @@ describe("measureOutput", () => {
     })
   })
 
-  it("fails when the output is neither a file nor a directory", async () => {
+  it("rejects a special output even on hosts without mkfifo", async () => {
+    await write("out", "bytes")
+    const io = {
+      ...defaultCaptureIo,
+      lstat: async (path: string) => {
+        const stats = await defaultCaptureIo.lstat(path)
+        return NodePath.basename(path) === "out" ? Object.assign(stats, { isFile: () => false }) : stats
+      }
+    }
+    await expect(measureOutput(root, ".", "out", { io })).rejects.toMatchObject({
+      message: "declared output is not a file or a directory: out"
+    })
+  })
+
+  it.runIf(process.platform !== "win32")("rejects a real FIFO as a declared output", async () => {
     const { execFile } = await import("node:child_process")
     await new Promise<void>((resolve, reject) => {
       execFile("mkfifo", [NodePath.join(root, "out")], (error) => error === null ? resolve() : reject(error))

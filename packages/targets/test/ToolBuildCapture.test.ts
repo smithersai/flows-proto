@@ -21,6 +21,8 @@ import * as Target from "../src/Target.ts"
 import type { CaptureFile, CaptureIo, CaptureLimits } from "../src/ToolBuild.ts"
 import { defaultCaptureIo, defaultCaptureLimits, measureOutput, measureOutputs, OutputError } from "../src/ToolBuild.ts"
 
+const posixOnly = process.platform !== "win32"
+
 let root: string
 let outside: string
 
@@ -98,7 +100,29 @@ describe("streaming file contents", () => {
     }
   )
 
-  it("changes the digest when a produced file becomes executable", async () => {
+  // Windows chmod cannot toggle execute bits. Keep the real chmod case on
+  // POSIX and vary only the descriptor mode on every host.
+  it("includes the executable bit in the digest for the same bytes", async () => {
+    await write("out/tool", "content")
+    const digest = async (mode: bigint) => {
+      const io = seam({
+        openFile: async (path) => {
+          const handle = await defaultCaptureIo.openFile(path)
+          return {
+            ...handle,
+            stat: async () => Object.assign(await handle.stat(), { mode })
+          }
+        }
+      })
+      return (await measureOutput(root, ".", "out/tool", { io })).contentDigest
+    }
+
+    const inert = await digest(0o100644n)
+    expect(await digest(0o100600n)).toBe(inert)
+    expect(await digest(0o100755n)).not.toBe(inert)
+  })
+
+  it.runIf(posixOnly)("changes the digest when a produced file becomes executable", async () => {
     await write("out/tool", "#!/bin/sh\n")
     await Fs.chmod(at("out/tool"), 0o644)
     const inert = await measureOutput(root, ".", "out/tool")
@@ -154,7 +178,7 @@ describe("a final-component swap", () => {
    * The seam reports the decoy's stats for the declared name; the name itself
    * is a real FIFO, which is exactly the state the race would produce.
    */
-  it("refuses a FIFO swapped in after the listing, without blocking", async () => {
+  it.runIf(posixOnly)("refuses a FIFO swapped in after the listing, without blocking", async () => {
     await write("decoy.txt", "decoy")
     await Fs.mkdir(at("out"), { recursive: true })
     await mkfifo(at("out", "a.txt"))
@@ -203,8 +227,23 @@ describe("a final-component swap", () => {
     })
   })
 
+  it("rejects a non-regular descriptor on every host", async () => {
+    await write("out/a.txt", "real")
+    const io = seam({
+      openFile: async (path) => {
+        const handle = await defaultCaptureIo.openFile(path)
+        return {
+          ...handle,
+          stat: async () => Object.assign(await handle.stat(), { isFile: () => false })
+        }
+      }
+    })
+    await expect(measureOutput(root, ".", "out", { io }))
+      .rejects.toMatchObject({ message: expect.stringContaining("is not a file or a directory") })
+  })
+
   /** A character device reaches capture only through a descriptor's `fstat`. */
-  it("refuses a character device behind a regular-looking name", async () => {
+  it.runIf(posixOnly)("refuses a character device behind a regular-looking name", async () => {
     await write("out/a.txt", "real")
 
     await expect(measureOutput(root, ".", "out", {

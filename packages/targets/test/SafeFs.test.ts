@@ -21,10 +21,11 @@ const at = (relative: string): string => NodePath.join(root, relative)
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
 
-/** Root can read anything, so the permission cases prove nothing under it. */
-const unprivileged = process.getuid?.() !== 0
-
 const posixOnly = process.platform !== "win32"
+
+// Windows chmod sets the read-only flag. Only unprivileged POSIX users
+// reliably lose read access with mode 000. Exercise the I/O errors everywhere.
+const canDenyReadWithMode = posixOnly && process.getuid?.() !== 0
 
 beforeEach(async () => {
   root = await Fs.mkdtemp(NodePath.join(Os.tmpdir(), "smthrs-safefs-"))
@@ -146,7 +147,14 @@ describe("SafeFs.digestFile", () => {
       .rejects.toThrow(/not a regular file/)
   })
 
-  it.runIf(unprivileged)("reports a permission error instead of digesting absence", async () => {
+  it("propagates a denied open while digesting a regular file", async () => {
+    await write("secret.ts", "content\n")
+    const denied = Object.assign(new Error("cannot open file"), { code: "EACCES" })
+    const io: SafeFs.Io = { ...SafeFs.defaultIo, open: () => Promise.reject(denied) }
+    await expect(SafeFs.digestFile(at("secret.ts"), { root: await canonical(), io })).rejects.toBe(denied)
+  })
+
+  it.runIf(canDenyReadWithMode)("reports a permission error instead of digesting absence", async () => {
     await write("secret.ts", "content\n")
     await Fs.chmod(at("secret.ts"), 0o000)
     try {
@@ -311,7 +319,14 @@ describe("SafeFs.readText", () => {
       .rejects.toThrow(/not a regular file/)
   })
 
-  it.runIf(unprivileged)("reports a permission error instead of reading absence", async () => {
+  it("propagates a denied open while reading a regular file", async () => {
+    await write("ignore", "content\n")
+    const denied = Object.assign(new Error("cannot open file"), { code: "EACCES" })
+    const io: SafeFs.Io = { ...SafeFs.defaultIo, open: () => Promise.reject(denied) }
+    await expect(SafeFs.readText(at("ignore"), { root: await canonical(), io })).rejects.toBe(denied)
+  })
+
+  it.runIf(canDenyReadWithMode)("reports a permission error instead of reading absence", async () => {
     await write("ignore", "dist/\n")
     await Fs.chmod(at("ignore"), 0o000)
     try {
