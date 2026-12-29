@@ -48,10 +48,10 @@ wired is marked as such on the page that covers it.
 
 ## Extending
 
-| Page                                            | Description                                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [Writing targets](extending/writing-targets.md) | `Target.make`: the attrs schema, the plan-time implementation, and typed failures. |
-| [Writing macros](extending/writing-macros.md)   | `StandardPackage` as the worked example.                                           |
+| Page                                                               | Description                                                                        |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| [Writing targets](extending/writing-targets.md)                    | `Target.make`: the attrs schema, the plan-time implementation, and typed failures. |
+| [Writing macros](extending/writing-macros.md)                      | `StandardPackage` as the worked example.                                           |
 | [Default targets](workspace/structure.md#default-target-synthesis) | `PackageDefaults`, `directories`, `marker`, `unless`, and `macro`.                 |
 
 ## Reference

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs"
-import { join, relative, resolve } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 import * as ts from "typescript"
 import { describe, expect, it } from "vitest"
 
@@ -35,6 +35,9 @@ describe("vitest coverage isolation conformance", () => {
       return false
     }
   }
+  // Compare the same YAML structure on LF and CRLF checkouts.
+  const rootYaml = (...parts: ReadonlyArray<string>) =>
+    readFileSync(join(packagesDir, "..", ...parts), "utf8").replaceAll("\r\n", "\n")
   const packages = readdirSync(packagesDir).filter((name) => isFile(join(packagesDir, name, "package.json")))
   const configs = packages.map((name) => {
     const path = join(packagesDir, name, "vitest.config.ts")
@@ -316,7 +319,7 @@ describe("vitest coverage isolation conformance", () => {
     // own test/build scripts participate in the root recursive gates, while
     // the package publication/coverage universe remains `packages/*`.
     //
-    const workspace = readFileSync(join(packagesDir, "..", "pnpm-workspace.yaml"), "utf8")
+    const workspace = rootYaml("pnpm-workspace.yaml")
     const packagesBlock = workspace.match(/^packages:\n(?:  - .+\n)+/m)?.[0]
     expect(packagesBlock).toBe(
       [
@@ -399,7 +402,8 @@ describe("vitest coverage isolation conformance", () => {
       lint: "pnpm --recursive --if-present run lint",
       test: "pnpm --recursive --if-present run test",
       "test:examples": "pnpm --filter @smthrs/examples run test",
-      "test:jsdoc": "node --test scripts/eslint-jsdoc.test.mjs"
+      "test:jsdoc": "node --test scripts/eslint-jsdoc.test.mjs",
+      "test:readme": "node --test scripts/readme-packages.test.mjs"
     })
   })
 
@@ -415,7 +419,7 @@ describe("vitest coverage isolation conformance", () => {
     // is the verb-and-pattern invocation that plans them: `smthrs ci` over the
     // package graph covers lib, check, test, lint, fmt, docs, and circular for
     // every package, and the browser contract is its own labelled target.
-    const ci = readFileSync(join(packagesDir, "..", ".github", "workflows", "ci.yml"), "utf8")
+    const ci = rootYaml(".github", "workflows", "ci.yml")
     expect(ci).toMatch(/^\s*- uses: pnpm\/action-setup@v6$/m)
     expect(ci).toMatch(/^\s*- run: pnpm install --frozen-lockfile --ignore-scripts$/m)
     expect(ci).toMatch(/^\s*run: pnpm exec smthrs ci '\/\/packages\/\.\.\.'/m)
@@ -435,7 +439,7 @@ describe("vitest coverage isolation conformance", () => {
     // generated workflow that is not a target invocation, an install, or a
     // toolchain step derived from a declaration would mean someone reopened the
     // free-form step surface that `GithubCiGen` deleted.
-    const ci = readFileSync(join(packagesDir, "..", ".github", "workflows", "ci.yml"), "utf8")
+    const ci = rootYaml(".github", "workflows", "ci.yml")
     const commands = [...ci.matchAll(/^\s*(?:- )?run: (?!\|)(.+)$/gm)].map((match) => match[1]!)
     expect(commands.length).toBeGreaterThan(0)
     const derived = [
@@ -452,7 +456,7 @@ describe("vitest coverage isolation conformance", () => {
   })
 
   it("smoke-validates packed artifacts before rerunnable publication", () => {
-    const release = readFileSync(join(packagesDir, "..", ".github", "workflows", "release.yml"), "utf8")
+    const release = rootYaml(".github", "workflows", "release.yml")
     const smoke = release.indexOf("Pack and smoke-test release artifacts")
     const publish = release.indexOf("Publish packages in dependency order")
     expect(smoke).toBeGreaterThan(-1)
@@ -465,7 +469,7 @@ describe("vitest coverage isolation conformance", () => {
     }
     expect(root.packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/)
     expect(release).toMatch(/^\s*- uses: pnpm\/action-setup@v6$/m)
-    const ci = readFileSync(join(packagesDir, "..", ".github", "workflows", "ci.yml"), "utf8")
+    const ci = rootYaml(".github", "workflows", "ci.yml")
     expect(ci).toMatch(/^\s*- uses: pnpm\/action-setup@v6$/m)
     expect(release).toContain("pnpm publish \"$PACK_DIR/$tarball\"")
     expect(release).toContain("pnpm view \"$spec\" version")
@@ -497,7 +501,7 @@ describe("vitest coverage isolation conformance", () => {
     // verbatim regardless). Pin the trigger block exactly, and assert the
     // workflow contains no `if:` key at all — any conditional execution of
     // an enforcement step must widen this cell in review.
-    const ci = readFileSync(join(packagesDir, "..", ".github", "workflows", "ci.yml"), "utf8")
+    const ci = rootYaml(".github", "workflows", "ci.yml")
     expect(ci).toMatch(/^on:\n {2}push:\n {4}branches: \[main\]\n {2}pull_request:$/m)
     expect(ci).not.toMatch(/^\s*if:/m)
   })
@@ -628,7 +632,7 @@ describe("vitest coverage isolation conformance", () => {
     for (const name of packages) {
       for (const path of sourceFiles(join(packagesDir, name, "src"))) {
         const source = readFileSync(path, "utf8")
-        const file = relative(packagesDir, path)
+        const file = relative(packagesDir, path).split(sep).join("/")
         let count = 0
         for (const match of source.matchAll(directive)) {
           const form = match[1]

@@ -168,10 +168,12 @@ export const layerFor = (options: LayerOptions) => {
       options.seats.resolve(id).pipe(
         Effect.flatMap(({ model, route, contextWindowTokens = defaultContextWindowTokens }) => {
           if (!Number.isSafeInteger(contextWindowTokens) || contextWindowTokens <= 0) {
-            return Effect.fail(new Seat.SeatUnresolved({
-              seat: id,
-              message: "contextWindowTokens must be a positive integer"
-            }))
+            return Effect.fail(
+              new Seat.SeatUnresolved({
+                seat: id,
+                message: "contextWindowTokens must be a positive integer"
+              })
+            )
           }
           return Effect.succeed(Seat.make({ id, model, route, contextWindowTokens }))
         })
