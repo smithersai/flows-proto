@@ -3,11 +3,12 @@
 // TestClock never advances for them.
 
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodePath from "@effect/platform-node/NodePath"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import * as KernelFileSystem from "@smthrs/kernel/FileSystem"
 import * as GrantStore from "@smthrs/kernel/GrantStore"
 import * as Workspace from "@smthrs/kernel/Workspace"
-import { Effect, Fiber, FileSystem, Layer, Path } from "effect"
+import { Effect, Fiber, FileSystem, Layer } from "effect"
 import { execFile, execFileSync } from "node:child_process"
 import {
   chmod,
@@ -43,7 +44,7 @@ afterEach(async () => {
 const guarded = (root: string, host: Layer.Layer<FileSystem.FileSystem> = AtomicFileSystem.layer) =>
   KernelFileSystem.layer.pipe(
     Layer.provide(host),
-    Layer.provide(Path.layer),
+    Layer.provide(NodePath.layer),
     Layer.provide(Workspace.layer(root)),
     Layer.provide(GrantStore.layerNoop)
   )

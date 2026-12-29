@@ -19,11 +19,12 @@
 // mtimes, and poll loops — so the suite uses `it.live`; `it.effect`'s
 // TestClock never advances for them.
 
+import * as NodePath from "@effect/platform-node/NodePath"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import * as KernelFileSystem from "@smthrs/kernel/FileSystem"
 import * as GrantStore from "@smthrs/kernel/GrantStore"
 import * as Workspace from "@smthrs/kernel/Workspace"
-import { Effect, FileSystem, Layer, Path, type PlatformError } from "effect"
+import { Effect, FileSystem, Layer, type PlatformError } from "effect"
 import { execFile, spawn } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -47,7 +48,7 @@ afterEach(async () => {
 const guarded = (root: string, host: Layer.Layer<FileSystem.FileSystem>) =>
   KernelFileSystem.layer.pipe(
     Layer.provide(host),
-    Layer.provide(Path.layer),
+    Layer.provide(NodePath.layer),
     Layer.provide(Workspace.layer(root)),
     Layer.provide(GrantStore.layerNoop)
   )
