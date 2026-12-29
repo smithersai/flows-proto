@@ -194,6 +194,16 @@ const stubFs = (overrides: Partial<SyncFsLike>): SyncFsLike => ({
   ...overrides
 })
 
+const linkStats = {
+  size: 0,
+  atimeMs: 0,
+  mtimeMs: 0,
+  ctimeMs: 0,
+  isFile: () => false,
+  isDirectory: () => false,
+  isSymbolicLink: () => true
+}
+
 interface ParsedDirent {
   readonly next: bigint
   readonly ino: bigint
@@ -640,21 +650,12 @@ describe("WasiPreview1 path_open", () => {
     // A backend whose links never terminate (each readlink names another
     // link) — the OS's own SYMLOOP limit cannot be relied on here because the
     // chain is resolved lexically, so the shim carries its own depth cap.
-    const link = {
-      size: 0,
-      atimeMs: 0,
-      mtimeMs: 0,
-      ctimeMs: 0,
-      isFile: () => false,
-      isDirectory: () => false,
-      isSymbolicLink: () => true
-    }
     const h = host({
       fs: stubFs({
         statSync: () => {
           throw codeError("ENOENT")
         },
-        lstatSync: () => link,
+        lstatSync: () => linkStats,
         readlinkSync: () => "next",
         openSync: () => {
           throw codeError("EEXIST")
@@ -1080,6 +1081,75 @@ describe("WasiPreview1 stat & times", () => {
 })
 
 describe("WasiPreview1 symlinks", () => {
+  // Model only the slice's link operations. This also exercises WASI on
+  // systems without permission to create native symlinks.
+  it("round-trips UTF-8 link bytes and respects even a partial character buffer", () => {
+    const links = new Map<string, string>()
+    const h = host({
+      root: "/repo",
+      fs: stubFs({
+        symlinkSync: (target, path) => {
+          if (links.has(path)) throw codeError("EEXIST")
+          links.set(path, target)
+        },
+        readlinkSync: (path) => {
+          const link = links.get(path)
+          if (link === undefined) throw codeError("ENOENT")
+          return link
+        }
+      })
+    })
+    const name = "é/target"
+    const bytes = encoder.encode(name)
+    const target = h.str(PATH_A, name)
+    const at = h.str(PATH_B, "link")
+    const create = (length: number) => h.sys.path_symlink!(target.ptr, length, 3, at.ptr, at.len)
+    expect(create(0)).toBe(E.noent)
+    expect(links.size).toBe(0)
+    expect(create(target.len)).toBe(E.success)
+    expect(links.get("/repo/link")).toBe(name)
+    expect(create(target.len)).toBe(E.exist)
+    for (const size of [0, 1, bytes.length + 5]) {
+      h.put(BUF, new Uint8Array(bytes.length + 1).fill(255))
+      expect(h.sys.path_readlink!(3, at.ptr, at.len, BUF, size, RET)).toBe(E.success)
+      const length = Math.min(size, bytes.length)
+      expect(h.u32(RET)).toBe(length)
+      expect(h.get(BUF, length)).toEqual(bytes.slice(0, length))
+      expect(h.view().getUint8(BUF + length)).toBe(255)
+    }
+  })
+
+  it("creates through a mixed chain only for a following, non-exclusive open", () => {
+    const links = new Map([["/dir/link", "second"], ["/dir/second", "/third"], ["/third", "dest"]])
+    const attempts: Array<[string, string]> = []
+    const h = host({
+      fs: stubFs({
+        statSync: () => {
+          throw codeError("ENOENT")
+        },
+        lstatSync: (path) => {
+          if (!links.has(path)) throw codeError("ENOENT")
+          return linkStats
+        },
+        readlinkSync: (path) => links.get(path)!,
+        openSync: (path, flags) => {
+          attempts.push([path, flags])
+          if (links.has(path)) throw codeError("EEXIST")
+          return 59
+        },
+        closeSync: (fd) => expect(fd).toBe(59)
+      })
+    })
+    const path = "/dir/link"
+    expect(openErrno(h, path, { dirflags: 0 })).toBe(E.loop)
+    expect(attempts).toEqual([])
+    expect(openErrno(h, path, { oflags: OFLAG.creat | OFLAG.excl, rights: W })).toBe(E.exist)
+    expect(attempts).toEqual([[path, "wx"]])
+    const fd = open(h, path, { oflags: OFLAG.creat, rights: W })
+    expect(attempts).toEqual([[path, "wx"], [path, "wx"], ["/dest", "wx"]])
+    expect(h.sys.fd_close!(fd)).toBe(E.success)
+  })
+
   it.skipIf(!supportsNativeSymlinks)("creates and reads links, truncating into small buffers", () => {
     const root = freshDir()
     const h = host({ root })

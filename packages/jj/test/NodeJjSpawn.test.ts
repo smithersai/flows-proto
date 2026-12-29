@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -88,5 +89,59 @@ describe("NodeJj process handling", () => {
     const failure = await run((jj) => Effect.flip(jj.snapshot("example")))
     expect(failure).toMatchObject({ _tag: "@smthrs/jj/JjError", code: "unknown", cause })
     expect(spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["ENOENT", "not_installed", "jj: command not found on PATH"],
+    ["EACCES", "unknown", "jj status: permission denied"]
+  ])("keeps the asynchronous %s failure even when close follows", async (code, expected, message) => {
+    const cause = Object.assign(new Error("permission denied"), { code })
+    spawn.mockImplementationOnce(() => {
+      const process = new EventEmitter()
+      queueMicrotask(() => {
+        process.emit("error", cause)
+        process.emit("close", -1)
+      })
+      return process
+    })
+    expect(await run((jj) => Effect.flip(jj.status()))).toMatchObject({ code: expected, message, cause })
+  })
+
+  it("treats signal termination as failure and keeps a stdout-only diagnostic", async () => {
+    spawn.mockImplementationOnce(() => {
+      const stdout = new PassThrough()
+      const process = Object.assign(new EventEmitter(), { stdout })
+      queueMicrotask(() => {
+        stdout.end("Error: Revision not found\n")
+        process.emit("close", null, "SIGTERM")
+      })
+      return process
+    })
+    expect(await run((jj) => Effect.flip(jj.status()))).toMatchObject({
+      code: "invalid_ref",
+      message: "jj status: Error: Revision not found"
+    })
+  })
+
+  // A process can exit before its stdio closes. Exercise the interval
+  // directly, including on hosts without the POSIX shell fixtures.
+  it.each([
+    { name: "running", exitCode: null, signalCode: null, signals: 1 },
+    { name: "exited", exitCode: 0, signalCode: null, signals: 0 },
+    { name: "signaled", exitCode: null, signalCode: "SIGTERM", signals: 0 }
+  ])("interrupts a $name child only while it is alive", async ({ exitCode, signalCode, signals }) => {
+    const kill = vi.fn()
+    const process = Object.assign(new EventEmitter(), { exitCode, signalCode, kill })
+    spawn.mockReturnValueOnce(process)
+    await run((jj) =>
+      Effect.gen(function*() {
+        const child = yield* Effect.forkChild(jj.status(), { startImmediately: true })
+        expect(process.listenerCount("close")).toBe(1)
+        yield* Fiber.interrupt(child)
+      })
+    )
+    expect(kill).toHaveBeenCalledTimes(signals)
+    if (signals) expect(kill).toHaveBeenCalledWith("SIGKILL")
+    process.emit("close", exitCode, signalCode)
   })
 })
