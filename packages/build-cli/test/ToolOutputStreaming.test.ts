@@ -36,7 +36,7 @@ export const Workspace = S.Workspace("stream", {
     root,
     "PACKAGE.ts",
     `import { Smithers as S } from "@smthrs/targets"
-const speak = S.Shell.Test({ command: "echo ${marker}" })
+const speak = S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "console.log('${marker}')"] })
 export const Package = S.Package({ targets: { speak } })
 `
   )
@@ -51,6 +51,11 @@ const runCapturing = async (root: string, environment: Record<string, string | u
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
   }
+  // A failed spawn would also produce no output in the quiet case.
+  let exitCode = 0
+  const exit = (code: number): void => {
+    exitCode = code
+  }
   let streamed = ""
   const write = process.stdout.write.bind(process.stdout)
   process.stdout.write = ((chunk: string | Uint8Array): boolean => {
@@ -58,8 +63,8 @@ const runCapturing = async (root: string, environment: Record<string, string | u
     return true
   }) as typeof process.stdout.write
   try {
-    await makeCli({}).serve([...normalizeArgv(["//:speak", "--no-cache"]), "--workspace", root], {
-      exit: () => undefined,
+    await makeCli({ exit }).serve([...normalizeArgv(["//:speak", "--no-cache"]), "--workspace", root], {
+      exit,
       stdout: () => undefined
     })
   } finally {
@@ -69,6 +74,7 @@ const runCapturing = async (root: string, environment: Record<string, string | u
       else process.env[name] = value
     }
   }
+  expect(exitCode).toBe(0)
   return streamed
 }
 

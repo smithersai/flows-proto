@@ -50,8 +50,8 @@ export const Workspace = S.Workspace("fixture", {
     root,
     "PACKAGE.ts",
     `import { Smithers as S } from "@smthrs/targets"
-const good = S.Shell.Test({ command: "true" })
-const bad = S.Shell.Test({ command: "false" })
+const good = S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(0)"] })
+const bad = S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(1)"] })
 export const Package = S.Package({ targets: { good, bad } })
 `
   )
