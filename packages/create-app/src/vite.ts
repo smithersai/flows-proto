@@ -9,6 +9,8 @@
  *
  * @since 0.1.0
  */
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import type { Plugin } from "vite"
 import type { AppManifest, Brand, BrandToken } from "./app.ts"
 import { writeRoutes } from "./router.ts"
@@ -109,7 +111,8 @@ export const brandCss = (brand: Brand): string => {
  */
 export const loadManifest = async (root: string): Promise<AppManifest> => {
   const { tsImport } = await import("tsx/esm/api")
-  const loaded = await tsImport(`${root}/PACKAGE.ts`, { parentURL: import.meta.url, tsconfig: false }) as {
+  const url = pathToFileURL(join(root, "PACKAGE.ts"))
+  const loaded = await tsImport(url.href, { parentURL: import.meta.url, tsconfig: false }) as {
     readonly App?: { readonly manifest?: AppManifest }
   }
   const manifest = loaded.App?.manifest

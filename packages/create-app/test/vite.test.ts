@@ -20,7 +20,7 @@ afterEach(() => {
 })
 
 const tree = (files: Record<string, string>): string => {
-  const root = mkdtempSync(join(tmpdir(), "smthrs-vite-"))
+  const root = mkdtempSync(join(tmpdir(), "smthrs vite #project-"))
   roots.push(root)
   for (const [path, contents] of Object.entries(files)) {
     const full = join(root, path)
@@ -108,7 +108,7 @@ describe("brandCss", () => {
 })
 
 describe("loadManifest", () => {
-  it("reads App.manifest out of PACKAGE.ts", async () => {
+  it("reads App.manifest from a path with spaces and a literal #", async () => {
     const root = tree({
       "PACKAGE.ts": `export const App = { manifest: ${JSON.stringify(manifestOf(minimal))} }\n`
     })

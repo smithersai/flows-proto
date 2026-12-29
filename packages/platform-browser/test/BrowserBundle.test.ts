@@ -7,6 +7,7 @@
  * included — fails here first.
  */
 import { build } from "esbuild"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 describe("browser bundle", () => {
@@ -16,7 +17,7 @@ describe("browser bundle", () => {
   ])("resolves the %s dependency graph without Node built-ins", async (_name, entry) => {
     const result = await build({
       bundle: true,
-      entryPoints: [new URL(entry, import.meta.url).pathname],
+      entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
       external: ["effect", "effect/*"],
       format: "esm",
       logLevel: "silent",

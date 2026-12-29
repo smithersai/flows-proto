@@ -19,7 +19,7 @@ const sections = sources.map((file) => {
     throw new Error(`prompt file name must be a valid identifier: ${file}`)
   }
   // One trailing newline is the file convention, not prompt content.
-  const text = readFileSync(join(promptsDir, file), "utf8").replace(/\n$/, "")
+  const text = readFileSync(join(promptsDir, file), "utf8").replace(/\r\n/g, "\n").replace(/\n$/, "")
   return { name, text }
 })
 

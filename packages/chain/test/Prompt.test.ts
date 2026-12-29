@@ -32,7 +32,7 @@ describe("Prompt", () => {
     }
     for (const file of sources) {
       const name = file.slice(0, -".mdx".length)
-      const text = readFileSync(join(promptsDir, file), "utf8").replace(/\n$/, "")
+      const text = readFileSync(join(promptsDir, file), "utf8").replace(/\r\n/g, "\n").replace(/\n$/, "")
       expect(compiled[name], `${file} drifted — run npm run prompts`).toBe(text)
     }
   })
