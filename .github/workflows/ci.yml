@@ -233,8 +233,16 @@ jobs:
         with:
           tool_versions: ripgrep 15.1.0
           cache: "false"
+      - name: Install Go for package execution tests
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d
+        with:
+          tool_versions: go 1.26.0
+          cache: "false"
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
       - name: Package test targets
-        run: pnpm exec smthrs test '//packages/...'
+        run: pnpm exec smthrs test '//packages/...' --jobs 2
         env:
           SMITHERS_CACHE_URL: "${{ secrets.SMITHERS_CACHE_URL }}"
           SMITHERS_CACHE_TOKEN: "${{ secrets.SMITHERS_CACHE_TOKEN }}"
@@ -281,7 +289,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PNPM_HOME >> $env:GITHUB_PATH
       - name: Package test targets
-        run: pnpm exec smthrs test '//packages/...'
+        run: pnpm exec smthrs test '//packages/...' --jobs 2
         env:
           SMITHERS_CACHE_URL: "${{ secrets.SMITHERS_CACHE_URL }}"
           SMITHERS_CACHE_TOKEN: "${{ secrets.SMITHERS_CACHE_TOKEN }}"

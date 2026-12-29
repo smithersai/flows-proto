@@ -629,6 +629,13 @@ export const toolchainSteps = (attrs: Attrs, job: Job): ReadonlyArray<RenderedSt
       with: { tool_versions: `ripgrep ${needs.ripgrep}`, cache: "false" }
     })
   }
+  if (needs.go !== undefined) {
+    steps.push({
+      name: "Install Go for package execution tests",
+      uses: actions.mise,
+      with: { tool_versions: `go ${needs.go}`, cache: "false" }
+    })
+  }
   if (needs.foundry !== undefined) steps.push({ uses: actions.foundry, with: { version: needs.foundry } })
   if (needs.buildx) steps.push({ uses: actions.buildx })
   if (windowsPnpm) {

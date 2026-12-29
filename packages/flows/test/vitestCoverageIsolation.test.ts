@@ -428,9 +428,17 @@ describe("vitest coverage isolation conformance", () => {
     // contract target is the only thing that proves it, so CI has to run it
     // (REVIEW.md blocker 7).
     expect(ci).toMatch(/^\s*run: pnpm exec smthrs test '\/\/scripts:browserContract'$/m)
-    expect(ci).toMatch(/^\s*run: pnpm exec smthrs test '\/\/packages\/\.\.\.'$/m)
+    expect(ci.match(/^\s*run: pnpm exec smthrs test '\/\/packages\/\.\.\.' --jobs 2$/gm)).toHaveLength(2)
     expect(ci).toMatch(/tool: jj-cli@\d+\.\d+\.\d+/)
     expect(ci).toMatch(/^\s*run: jj git init --colocate$/m)
+  })
+
+  it("provides the Go and Anvil tools used by the macOS package suite", () => {
+    const ci = rootYaml(".github", "workflows", "ci.yml")
+    const job = ci.match(/^  node-macos:\r?\n(?:^    .*\r?\n)*/m)?.[0]
+    expect(job).toContain("tool_versions: go 1.26.0")
+    expect(job).toContain("foundry-rs/foundry-toolchain")
+    expect(job).toContain("version: v1.5.1")
   })
 
   it("keeps every CI step a target invocation, never a hand-written command", () => {

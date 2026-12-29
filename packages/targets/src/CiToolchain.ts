@@ -455,6 +455,7 @@ export const Toolchain = Schema.Struct({
   rust: Schema.optional(RustSetup),
   jj: Schema.optional(JjSetup),
   ripgrep: Schema.optional(Schema.Literals(["15.1.0"])),
+  go: Schema.optional(Schema.Literals(["1.26.0"])),
   foundry: Schema.optional(Schema.Literals(["v1.5.1"])),
   buildx: Schema.optional(Schema.Boolean),
   browser: Schema.optional(SystemBrowser),
@@ -500,6 +501,7 @@ export const Needs = (options: {
   readonly rust?: RustSetup | undefined
   readonly jj?: JjSetup | undefined
   readonly ripgrep?: "15.1.0" | undefined
+  readonly go?: "1.26.0" | undefined
   readonly foundry?: "v1.5.1" | undefined
   readonly buildx?: boolean | undefined
   readonly browser?: SystemBrowser | undefined
@@ -513,6 +515,7 @@ export const Needs = (options: {
     ...(options.rust === undefined ? {} : { rust: options.rust }),
     ...(options.jj === undefined ? {} : { jj: options.jj }),
     ...(options.ripgrep === undefined ? {} : { ripgrep: options.ripgrep }),
+    ...(options.go === undefined ? {} : { go: options.go }),
     ...(options.foundry === undefined ? {} : { foundry: options.foundry }),
     ...(options.buildx === undefined ? {} : { buildx: options.buildx }),
     ...(options.browser === undefined ? {} : { browser: options.browser }),

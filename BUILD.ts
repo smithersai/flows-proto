@@ -202,8 +202,14 @@ export const ci = Smithers.GithubCiGen({
       runsOn: "macos-latest",
       continueOnError: true,
       timeoutMinutes: 60,
-      toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
-      steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
+      toolchain: Smithers.CiToolchain.Needs({
+        runtimes: [node, bun],
+        jj,
+        ripgrep: "15.1.0",
+        go: "1.26.0",
+        foundry: "v1.5.1"
+      }),
+      steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/...", parallelism: 2 }]
     },
     {
       id: "node-windows",
@@ -212,7 +218,7 @@ export const ci = Smithers.GithubCiGen({
       continueOnError: true,
       timeoutMinutes: 60,
       toolchain: Smithers.CiToolchain.Needs({ runtimes: [node, bun], jj, ripgrep: "15.1.0" }),
-      steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/..." }]
+      steps: [{ name: "Package test targets", verb: Smithers.Verb.Test, pattern: "//packages/...", parallelism: 2 }]
     }
   ]
 })

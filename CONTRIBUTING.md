@@ -67,7 +67,10 @@ The CI declaration has several deliberate operational constraints:
 - The `test` job aggregates build, test, lint, docs, format, and circular
   targets in one graph plan. It uses `parallelism: 2` because the heavy Vitest
   suites have finite 30-second per-test budgets that excessive concurrency on
-  a four-core runner can starve.
+  a four-core runner can starve. The macOS and Windows package suites use
+  the same limit so independent TypeScript compilers do not compete for
+  every core. The macOS job installs Go and Foundry for the Go and Anvil
+  integration tests before running the package graph.
 - `actionlint` checks every workflow named by the declaration so GitHub-only
   expression-context failures surface in review, not in a scheduled run.
   `apps/server/scripts/canary/workflow-wiring.test.ts` ensures no workflow is

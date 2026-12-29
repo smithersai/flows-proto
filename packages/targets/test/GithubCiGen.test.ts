@@ -239,7 +239,13 @@ describe("render", () => {
       job.id === "test"
         ? {
           ...job,
-          toolchain: CiToolchain.Needs({ runtimes: [node], ripgrep: "15.1.0", foundry: "v1.5.1", buildx: true })
+          toolchain: CiToolchain.Needs({
+            runtimes: [node],
+            ripgrep: "15.1.0",
+            go: "1.26.0",
+            foundry: "v1.5.1",
+            buildx: true
+          })
         }
         : job.id === "browser"
         ? { ...job, runsOn: "windows-latest" }
@@ -248,6 +254,7 @@ describe("render", () => {
     const workflow = render(attrsOf({ ...goldenAttrs, jobs }))
     const [linux, windows, rust] = parseWorkflow(workflow).jobs
     expect(workflow).toContain("tool_versions: ripgrep 15.1.0\n          cache: \"false\"")
+    expect(workflow.match(/tool_versions: go 1\.26\.0/g)).toHaveLength(1)
     expect(workflow).toContain("version: v1.5.1")
     expect(linux!.steps.some((step) => step.uses === "docker/setup-buildx-action@v3")).toBe(true)
     expect(windows!.steps.some((step) => step.run?.includes("pnpm.exe"))).toBe(true)
