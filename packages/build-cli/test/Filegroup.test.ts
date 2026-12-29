@@ -26,7 +26,7 @@ const write = async (relative: string, text: string): Promise<void> => {
   await Fs.writeFile(path, text, "utf8")
 }
 
-const targets = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
+const targets = import.meta.resolve("../../targets/src/Smithers.ts")
 
 /**
  * A workspace whose lint target names a group of groups. `shared` is reached

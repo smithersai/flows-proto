@@ -4,8 +4,8 @@ import * as NodePath from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { makeCli } from "../src/Cli.ts"
 
-const targets = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-const config = NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")
+const targets = import.meta.resolve("../../targets/src/Smithers.ts")
+const config = import.meta.resolve("../../targets/src/Config.ts")
 let root: string
 
 const run = async (args: ReadonlyArray<string>): Promise<number> => {

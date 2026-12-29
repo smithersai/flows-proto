@@ -69,8 +69,8 @@ export const Package = S.Package({ targets: { good, bad, pair, all } })
   return root
 }
 
-const targetsModule = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-const configModule = NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")
+const targetsModule = import.meta.resolve("../../targets/src/Smithers.ts")
+const configModule = import.meta.resolve("../../targets/src/Config.ts")
 
 /** A BUILD.ts workspace with one ToolBuild, as the read-only CLI suite uses. */
 const buildFixture = async (): Promise<string> => {

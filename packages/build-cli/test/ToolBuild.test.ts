@@ -17,7 +17,7 @@ import * as Executor from "../src/Executor.ts"
 import * as Planner from "../src/Planner.ts"
 import { Workspace } from "../src/Workspace.ts"
 
-const rulesModule = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
+const rulesModule = import.meta.resolve("../../targets/src/Smithers.ts")
 const cli = NodePath.resolve(import.meta.dirname, "../src/main.js")
 
 let root: string

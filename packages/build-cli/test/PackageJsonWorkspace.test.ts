@@ -14,7 +14,7 @@ vi.mock("node:child_process", () => ({
   ): void => callback(Object.assign(new Error("git unavailable in this test"), { code: "ENOENT" }), "")
 }))
 
-const smithersModule = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
+const smithersModule = import.meta.resolve("../../targets/src/Smithers.ts")
 
 let root: string
 

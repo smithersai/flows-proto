@@ -13,6 +13,11 @@ import {
   Workspace
 } from "../src/Workspace.ts"
 
+// Generated BUILD.ts imports need file URLs. A Windows drive path
+// is interpreted as a URL with the drive letter as its scheme.
+const configModule = import.meta.resolve("../../targets/src/Config.ts")
+const smithersModule = import.meta.resolve("../../targets/src/Smithers.ts")
+
 /**
  * The failure `execFile` reports when git is not installed at all. That is one
  * of the two cases the filesystem fallback answers completely, so it is what
@@ -58,11 +63,11 @@ const read = (relative: string): Promise<string> => Fs.readFile(NodePath.join(ro
  * an earlier case.
  */
 const buildFile = (options: string): string =>
-  `import { Workspace } from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")}"\n` +
+  `import { Workspace } from "${configModule}"\n` +
   `export const workspace = Workspace(${options})\n`
 
 const remoteCacheBuildFile = (options: string): string =>
-  `import { RemoteCache, Secret } from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")}"\n` +
+  `import { RemoteCache, Secret } from "${smithersModule}"\n` +
   `export const remoteCache = RemoteCache.make(${options})\n`
 
 /**
@@ -102,7 +107,7 @@ describe("resolveConfig", () => {
     await write("package.json", `${JSON.stringify({ type: "commonjs" })}\n`)
     await write(
       "BUILD.ts",
-      `import { Workspace } from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")}"\n` +
+      `import { Workspace } from "${configModule}"\n` +
         "const cacheDirectory = await Promise.resolve(\"build/cache\")\n" +
         "export const workspace = Workspace({ cacheDirectory, gitignored: false })\n"
     )
@@ -138,7 +143,7 @@ describe("resolveConfig", () => {
   it("validates a structurally forged declaration", async () => {
     await write(
       "BUILD.ts",
-      `import * as Config from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")}"\n` +
+      `import * as Config from "${configModule}"\n` +
         "export const config = {\n" +
         "  [Config.TypeId]: Config.TypeId,\n" +
         "  cacheDirectory: \"../escape\",\n" +
@@ -245,7 +250,7 @@ describe("resolveRemoteCache", () => {
   it("validates a structurally forged declaration", async () => {
     await write(
       "BUILD.ts",
-      `import { RemoteCache } from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")}"\n` +
+      `import { RemoteCache } from "${smithersModule}"\n` +
         "export const remoteCache = {\n" +
         "  [RemoteCache.TypeId]: RemoteCache.TypeId,\n" +
         "  endpoint: \"http://insecure.example.test\",\n" +
@@ -267,9 +272,7 @@ describe("resolveRemoteCache", () => {
     try {
       await write(
         "BUILD.ts",
-        `import { DepsLint, file, glob, PackageManager, RemoteCache, Runtime, Secret } from "${
-          NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-        }"\n` +
+        `import { DepsLint, file, glob, PackageManager, RemoteCache, Runtime, Secret } from "${smithersModule}"\n` +
           toolchain +
           "export const remoteCache = RemoteCache.make({\n" +
           "  endpoint: \"https://cache.example.test\",\n" +
@@ -309,9 +312,7 @@ describe("planner ambient inputs", () => {
       await Fs.symlink(outside, NodePath.join(root, "pnpm-lock.yaml"))
       await write(
         "BUILD.ts",
-        `import { DepsLint, file, glob, PackageManager, Runtime } from "${
-          NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-        }"\n` +
+        `import { DepsLint, file, glob, PackageManager, Runtime } from "${smithersModule}"\n` +
           toolchain +
           "export const lint = DepsLint({\n" +
           "  runtime,\n" +
@@ -562,9 +563,7 @@ describe("Workspace.make", () => {
   it("keeps the resolved directory out of target cache keys", async () => {
     await write(
       "BUILD.ts",
-      `import { DepsLint, file, glob, PackageManager, Runtime } from "${
-        NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-      }"\n` +
+      `import { DepsLint, file, glob, PackageManager, Runtime } from "${smithersModule}"\n` +
         toolchain +
         "export const lint = DepsLint({\n" +
         "  runtime,\n" +
@@ -789,10 +788,8 @@ describe("module namespace cache", () => {
   it("keeps one evaluation, and one target identity, within one command", async () => {
     await write(
       "BUILD.ts",
-      `import { DepsLint, file, glob, PackageManager, Runtime } from "${
-        NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-      }"\n` +
-        `import { Workspace } from "${NodePath.resolve(import.meta.dirname, "../../targets/src/Config.ts")}"\n` +
+      `import { DepsLint, file, glob, PackageManager, Runtime } from "${smithersModule}"\n` +
+        `import { Workspace } from "${configModule}"\n` +
         toolchain +
         "export const config = Workspace({ cacheDirectory: \"one/cache\" })\n" +
         "export const lint = DepsLint({\n" +
@@ -824,9 +821,7 @@ describe("declared input confinement", () => {
       await Fs.symlink(NodePath.join(outside, "secret.ts"), NodePath.join(root, "escape.ts"))
       await write(
         "BUILD.ts",
-        `import { DepsLint, file, glob, PackageManager, Runtime } from "${
-          NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-        }"\n` +
+        `import { DepsLint, file, glob, PackageManager, Runtime } from "${smithersModule}"\n` +
           toolchain +
           "export const lint = DepsLint({\n" +
           "  runtime,\n" +

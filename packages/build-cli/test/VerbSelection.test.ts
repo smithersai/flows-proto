@@ -1,13 +1,12 @@
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
-import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as Planner from "../src/Planner.ts"
 import { Workspace } from "../src/Workspace.ts"
 
-const rulesModule = NodePath.resolve(import.meta.dirname, "../../targets/src/Smithers.ts")
-const schemaModule = fileURLToPath(import.meta.resolve("effect/Schema"))
+const rulesModule = import.meta.resolve("../../targets/src/Smithers.ts")
+const schemaModule = import.meta.resolve("effect/Schema")
 
 let root: string
 
