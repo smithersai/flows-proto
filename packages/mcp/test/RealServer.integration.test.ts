@@ -79,17 +79,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         { name: "error", description: 42 }
       ]
     }
-    if (mode === "close-stdin") {
-      // Close both the stream and fd 0. Windows can keep a separate pipe
-      // handle in libuv. Only finish the handshake once the reader is gone.
-      setInterval(() => {}, 1000)
-      process.stdin.once("close", () => {
-        fs.closeSync(0)
-        succeed(request, catalog)
-      })
-      process.stdin.destroy()
-      return
-    }
     succeed(request, catalog)
     return
   }
@@ -130,6 +119,30 @@ const connectNode = (mode = "normal", extraArgs: ReadonlyArray<string> = []) =>
     }),
     NodeServices.layer
   )
+
+// Windows libuv duplicates the stdin pipe and treats fs.closeSync(0) as
+// a no-op. Close the actual read descriptor before returning the catalog.
+// Keeping stdout open makes the first failed write the only close signal.
+const CLOSE_INPUT = String.raw`
+import json, os, sys, time
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    if method == "notifications/initialized":
+        continue
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {}}
+    elif method == "tools/list":
+        os.close(0)
+        result = {"tools": [{"name": "add"}]}
+    else:
+        raise ValueError(method)
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+    if method == "tools/list":
+        time.sleep(30)
+        break
+`
 
 describe("McpClient against a real MCP server", () => {
   it("completes the handshake, ignores unrelated frames, and lists tools", async () => {
@@ -204,15 +217,22 @@ describe("McpClient against a real MCP server", () => {
   })
 
   it("fails a pending call when the server closes stdin", async () => {
-    const error = await execute(Effect.scoped(Effect.gen(function*() {
-      const client = yield* connectNode("close-stdin")
-      return yield* Effect.flip(client.callTool("add", { a: 1, b: 2 }).pipe(Effect.timeout("2 seconds")))
+    const errors = await execute(Effect.scoped(Effect.gen(function*() {
+      const client = yield* McpClient.connect({
+        server: "close-stdin",
+        command: process.platform === "win32" ? "python.exe" : "python3",
+        args: ["-I", "-S", "-c", CLOSE_INPUT]
+      }).pipe(Effect.provide(NodeServices.layer))
+      const call = Effect.flip(client.callTool("add", { a: 1, b: 2 }).pipe(Effect.timeout("2 seconds")))
+      return [yield* call, yield* call]
     })))
-    expect(error).toMatchObject({
-      code: "connection_closed",
-      server: "close-stdin",
-      message: "MCP server \"close-stdin\" stdin closed"
-    })
+    for (const error of errors) {
+      expect(error).toMatchObject({
+        code: "connection_closed",
+        server: "close-stdin",
+        message: "MCP server \"close-stdin\" stdin closed"
+      })
+    }
   })
 
   it("allows callers to bound an unresponsive request", async () => {

@@ -10,7 +10,11 @@ tool as a flow. The package root exports `McpClient`, `McpFlows` and
 
 After installing the workspace dependencies, run the following command from
 the repository root. The [integration test](test/RealServer.integration.test.ts)
-starts a child process with Node.js and communicates over real stdio.
+uses Node.js child processes and real stdio. The broken pipe test also
+requires Python 3 on PATH (`python.exe` on Windows or `python3` elsewhere).
+It runs in isolated mode with only the standard library. This lets the
+fixture close its input pipe on Windows while keeping its output open.
+Python is only used by the test.
 
 ```sh
 pnpm --dir packages/mcp exec vitest run test/RealServer.integration.test.ts --coverage.enabled=false
