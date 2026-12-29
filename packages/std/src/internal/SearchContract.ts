@@ -273,7 +273,7 @@ const literalDirectory = (pattern: string): ReadonlyArray<string> => {
 }
 
 const rootRelativeSuffix = (pattern: string, root: string): string | undefined => {
-  const anchored = pattern.replace(/^\//, "")
+  const anchored = pattern.replace(/^\/+/, "")
   const stem = root.replace(/^\/+/, "").replace(/\/+$/, "")
   return stem.length > 0 && anchored.startsWith(`${stem}/`) ? anchored.slice(stem.length + 1) : undefined
 }
@@ -348,7 +348,10 @@ export const unsatisfiableNotice = (options: {
       const canonical = canonicalGlob(glob)
       const reason = yield* unsatisfiedReason(options, canonical)
       if (reason === undefined) continue
-      const suffix = rootRelativeSuffix(canonical, options.root)
+      // A glob names segments with slashes even when the host uses backslashes.
+      // Preserve the native path in the message and in all filesystem calls.
+      const root = options.root.split(options.path.sep).join("/")
+      const suffix = rootRelativeSuffix(canonical, root)
       sentences.push(
         `No file under ${options.root} can match "${glob}": ${
           suffix === undefined

@@ -1,7 +1,9 @@
+import { NodePath } from "@effect/platform-node"
 import * as ChildProcessSpawner from "@smthrs/kernel/ChildProcessSpawner"
 import { Cause, Effect, Exit, Layer, Option, Path, Sink, Stream } from "effect"
 import type * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { ExitCode, makeHandle, ProcessId } from "effect/unstable/process/ChildProcessSpawner"
+import { normalize } from "node:path"
 import { describe, expect, it } from "vitest"
 import * as Bash from "../src/Bash.ts"
 import * as Container from "../src/Container.ts"
@@ -185,6 +187,7 @@ describe("Bash", () => {
   })
 
   it("checks command references when cwd is the absolute resolved base", async () => {
+    const spawns: Array<Spawned> = []
     const exit = await execute(Effect.provide(
       Effect.exit(Bash.run({
         mode: "hermetic",
@@ -193,9 +196,10 @@ describe("Bash", () => {
         reads: [],
         writes: []
       })),
-      layer()
+      Layer.merge(recorder(spawns), NodePath.layer)
     ))
 
+    expect(spawns).toEqual([])
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) {
       const failure = Cause.findErrorOption(exit.cause)
@@ -203,7 +207,7 @@ describe("Bash", () => {
       if (Option.isSome(failure)) {
         expect(failure.value).toMatchObject({
           code: "outside_declared_reads",
-          path: "/outside/absolute.txt"
+          path: normalize("/outside/absolute.txt")
         })
       }
     }

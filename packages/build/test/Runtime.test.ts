@@ -5,6 +5,7 @@ import * as Os from "node:os"
 import * as NodePath from "node:path"
 import { describe, expect, it } from "vitest"
 import * as Runtime from "../src/Runtime.ts"
+import { fixtureServices, writeFixture } from "./NodeFixture.ts"
 
 const platform = { os: "linux", arch: "x64", libc: null }
 
@@ -13,13 +14,8 @@ const withFixture = async <A>(use: (root: string) => Promise<A>): Promise<A> => 
   try {
     return await use(root)
   } finally {
-    await Fs.rm(root, { recursive: true, force: true })
+    await Fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
-}
-
-const writeExecutable = async (path: string, body: string): Promise<void> => {
-  await Fs.writeFile(path, `#!/usr/bin/env node\n${body}\n`, "utf8")
-  await Fs.chmod(path, 0o755)
 }
 
 describe("Runtime.satisfies", () => {
@@ -134,13 +130,22 @@ describe("Runtime.makeNoop", () => {
 })
 
 describe("Runtime measurement", () => {
+  it("measures the running Node binary through the unmodified host", async () => {
+    const service = await Effect.runPromise(
+      Runtime.make("node", { requirement: process.versions.node, executable: process.execPath, platform }).pipe(
+        Effect.provide(NodeServices.layer)
+      )
+    )
+    expect(await Effect.runPromise(service.verify)).toBe(process.versions.node)
+  })
+
   it("measures a version and holds the host to the declaration", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "fake-node.mjs")
-      await writeExecutable(executable, "process.stdout.write(\"v24.9.0\\n\")")
+      await writeFixture(executable, "process.stdout.write(\"v24.9.0\\n\")")
       const service = await Effect.runPromise(
         Runtime.make("node", { requirement: ">=22.19.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       expect(await Effect.runPromise(service.version)).toBe("24.9.0")
@@ -151,13 +156,13 @@ describe("Runtime measurement", () => {
   it("reads the first version-shaped token on the first line", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "chatty-bun.mjs")
-      await writeExecutable(
+      await writeFixture(
         executable,
         "process.stdout.write(\"bun 1.3.0 (stable)\\nwebkit 1.2\\ntypescript 5.6\\n\")"
       )
       const service = await Effect.runPromise(
         Runtime.make("bun", { requirement: "1.3.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       expect(await Effect.runPromise(service.version)).toBe("1.3.0")
@@ -167,10 +172,10 @@ describe("Runtime measurement", () => {
   it("refuses a measured version the declaration excludes", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "old-node.mjs")
-      await writeExecutable(executable, "process.stdout.write(\"v20.11.0\\n\")")
+      await writeFixture(executable, "process.stdout.write(\"v20.11.0\\n\")")
       const service = await Effect.runPromise(
         Runtime.make("node", { requirement: ">=22.19.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       await expect(Effect.runPromise(service.verify)).rejects.toThrow(
@@ -182,10 +187,10 @@ describe("Runtime measurement", () => {
   it("reports an unsupported requirement against the measured version", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "fake-node.mjs")
-      await writeExecutable(executable, "process.stdout.write(\"v24.9.0\\n\")")
+      await writeFixture(executable, "process.stdout.write(\"v24.9.0\\n\")")
       const service = await Effect.runPromise(
         Runtime.make("node", { requirement: "^24.0.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       await expect(Effect.runPromise(service.verify)).rejects.toThrow(
@@ -197,10 +202,10 @@ describe("Runtime measurement", () => {
   it("fails when the probe prints no version", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "silent.mjs")
-      await writeExecutable(executable, "process.stdout.write(\"no idea\\n\")")
+      await writeFixture(executable, "process.stdout.write(\"no idea\\n\")")
       const service = await Effect.runPromise(
         Runtime.make("node", { requirement: "24.9.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       await expect(Effect.runPromise(service.version)).rejects.toThrow(/printed no version/)
@@ -210,10 +215,10 @@ describe("Runtime measurement", () => {
   it("fails when the probe exits non-zero", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "broken.mjs")
-      await writeExecutable(executable, "process.exit(3)")
+      await writeFixture(executable, "process.exit(3)")
       const service = await Effect.runPromise(
         Runtime.make("node", { requirement: "24.9.0", platform, executable }).pipe(
-          Effect.provide(NodeServices.layer)
+          Effect.provide(fixtureServices(executable))
         )
       )
       await expect(Effect.runPromise(service.version)).rejects.toThrow(/exited with status 3/)
@@ -236,7 +241,7 @@ describe("Runtime measurement", () => {
   it("builds each runtime layer", async () => {
     await withFixture(async (root) => {
       const executable = NodePath.join(root, "fake.mjs")
-      await writeExecutable(executable, "process.stdout.write(\"1.3.0\\n\")")
+      await writeFixture(executable, "process.stdout.write(\"1.3.0\\n\")")
       for (
         const [name, layer] of [
           ["node", Runtime.layerNode({ requirement: "1.3.0", platform, executable })],
@@ -248,7 +253,7 @@ describe("Runtime measurement", () => {
             const runtime = yield* Runtime.Runtime
             expect(runtime.name).toBe(name)
             return yield* runtime.verify
-          }).pipe(Effect.provide(layer), Effect.provide(NodeServices.layer))
+          }).pipe(Effect.provide(layer), Effect.provide(fixtureServices(executable)))
         )
         expect(measured).toBe("1.3.0")
       }

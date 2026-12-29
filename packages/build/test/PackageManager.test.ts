@@ -6,6 +6,7 @@ import * as NodePath from "node:path"
 import { describe, expect, it } from "vitest"
 import * as PackageManager from "../src/PackageManager.ts"
 import * as Runtime from "../src/Runtime.ts"
+import { fixtureServices, writeFixture } from "./NodeFixture.ts"
 
 const platform = { os: "linux", arch: "x64", libc: null }
 
@@ -26,13 +27,8 @@ const withFixture = async <A>(name: string, use: (root: string) => Promise<A>): 
   try {
     return await use(root)
   } finally {
-    await Fs.rm(root, { recursive: true, force: true })
+    await Fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
-}
-
-const writeExecutable = async (path: string, body: string): Promise<void> => {
-  await Fs.writeFile(path, `#!/usr/bin/env node\n${body}\n`, "utf8")
-  await Fs.chmod(path, 0o755)
 }
 
 const makePnpm = (projectRoot: string, executable: string, options: {
@@ -46,7 +42,7 @@ const makePnpm = (projectRoot: string, executable: string, options: {
       executable,
       environment: options.environment ?? process.env,
       timeoutMs: options.timeoutMs
-    }).pipe(Effect.provide(NodeServices.layer), Effect.provide(runtimeLayer))
+    }).pipe(Effect.provide(fixtureServices(executable)), Effect.provide(runtimeLayer))
   )
 
 describe("PackageManager.storeRoot", () => {
@@ -158,7 +154,7 @@ describe("PackageManager.storeRoot", () => {
       try {
         const executable = NodePath.join(root, "pnpm.mjs")
         await Fs.writeFile(NodePath.join(root, ".npmrc"), "token=${NPM_TOKEN}\n", "utf8")
-        await writeExecutable(
+        await writeFixture(
           executable,
           "process.stdout.write(`${process.cwd()}|${process.env.NPM_TOKEN}\\n`)"
         )
@@ -174,7 +170,7 @@ describe("PackageManager.storeRoot", () => {
         }
         const manager = await Effect.runPromise(
           PackageManager.makePnpm(options).pipe(
-            Effect.provide(NodeServices.layer),
+            Effect.provide(fixtureServices(executable)),
             Effect.provide(runtimeLayer)
           )
         )
@@ -270,15 +266,12 @@ describe("PackageManager.storeRoot", () => {
     const right = NodePath.join(fixture, "right")
     const executable = NodePath.join(fixture, "pnpm.mjs")
     await Promise.all([Fs.mkdir(left), Fs.mkdir(right)])
-    await Fs.writeFile(
+    await writeFixture(
       executable,
-      "#!/usr/bin/env node\n" +
-        "import { appendFileSync } from \"node:fs\"\n" +
+      "import { appendFileSync } from \"node:fs\"\n" +
         "appendFileSync(\"calls\", process.cwd() + \"\\n\")\n" +
-        "if (process.argv[2] === \"--version\") process.stdout.write(\"9.15.0\\n\")\n",
-      "utf8"
+        "if (process.argv[2] === \"--version\") process.stdout.write(\"9.15.0\\n\")\n"
     )
-    await Fs.chmod(executable, 0o755)
     const original = process.cwd()
     const run = (projectRoot: string) =>
       Effect.runPromise(
@@ -292,7 +285,7 @@ describe("PackageManager.storeRoot", () => {
           expect(manager.projectRoot).toBe(projectRoot)
           expect(yield* manager.version).toBe("9.15.0")
           yield* manager.fetch
-        }).pipe(Effect.provide(NodeServices.layer), Effect.provide(runtimeLayer))
+        }).pipe(Effect.provide(fixtureServices(executable)), Effect.provide(runtimeLayer))
       )
     try {
       await Promise.all([run(left), run(right)])
@@ -311,7 +304,7 @@ describe("PackageManager.storeRoot", () => {
     await withFixture("package-manager-env", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
       await Fs.writeFile(NodePath.join(root, ".npmrc"), "//registry.example/:_authToken=${NPM_TOKEN}\n", "utf8")
-      await writeExecutable(
+      await writeFixture(
         executable,
         "process.stdout.write(JSON.stringify({" +
           "path: process.env.PATH," +
@@ -342,7 +335,7 @@ describe("PackageManager.storeRoot", () => {
     await withFixture("package-manager-fetch-args", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
       const invocation = NodePath.join(root, "invocation.json")
-      await writeExecutable(
+      await writeFixture(
         executable,
         `import { writeFileSync } from "node:fs"\nwriteFileSync(${
           JSON.stringify(invocation)
@@ -365,7 +358,7 @@ describe("PackageManager.storeRoot", () => {
     await withFixture("package-manager-env-control", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
       await Fs.writeFile(NodePath.join(root, ".npmrc"), "registry=${NODE_OPTIONS}\n", "utf8")
-      await writeExecutable(executable, "process.stdout.write('9.15.0\\n')")
+      await writeFixture(executable, "process.stdout.write('9.15.0\\n')")
       const manager = await makePnpm(root, executable, {
         environment: { PATH: process.env.PATH, NODE_OPTIONS: "--inspect" }
       })
@@ -380,7 +373,7 @@ describe("PackageManager.storeRoot", () => {
       const executable = NodePath.join(root, "pnpm.mjs")
       const marker = NodePath.join(root, "spawned")
       await Fs.writeFile(NodePath.join(root, ".npmrc"), "//registry.example/:_authToken=secret\n", "utf8")
-      await writeExecutable(
+      await writeFixture(
         executable,
         `import { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(marker)}, "yes")`
       )
@@ -393,7 +386,7 @@ describe("PackageManager.storeRoot", () => {
   it("bounds and strictly decodes project configuration before spawning", async () => {
     await withFixture("package-manager-npmrc-bounds", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
-      await writeExecutable(executable, "process.stdout.write('9.15.0\\n')")
+      await writeFixture(executable, "process.stdout.write('9.15.0\\n')")
       const manager = await makePnpm(root, executable)
 
       await Fs.writeFile(
@@ -413,7 +406,7 @@ describe("PackageManager.storeRoot", () => {
       try {
         const executable = NodePath.join(root, "pnpm.mjs")
         const marker = NodePath.join(root, "spawned")
-        await writeExecutable(
+        await writeFixture(
           executable,
           `import { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(marker)}, "yes")`
         )
@@ -433,22 +426,22 @@ describe("PackageManager.storeRoot", () => {
     await withFixture("package-manager-version", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
 
-      await writeExecutable(executable, "process.exitCode = 23")
+      await writeFixture(executable, "process.exitCode = 23")
       let manager = await makePnpm(root, executable)
       await expect(Effect.runPromise(manager.version)).rejects.toThrow(/exited with status 23/)
 
-      await writeExecutable(
+      await writeFixture(
         executable,
         `process.stdout.write(Buffer.alloc(${PackageManager.maximumVersionOutputBytes + 1}, 0x61))`
       )
       manager = await makePnpm(root, executable)
       await expect(Effect.runPromise(manager.version)).rejects.toThrow(/version output exceeds/)
 
-      await writeExecutable(executable, "process.stdout.write('9.15.0\\nunexpected\\n')")
+      await writeFixture(executable, "process.stdout.write('9.15.0\\nunexpected\\n')")
       manager = await makePnpm(root, executable)
       await expect(Effect.runPromise(manager.version)).rejects.toThrow(/more than one line/)
 
-      await writeExecutable(executable, "process.stdout.write(Buffer.from([0xff]))")
+      await writeFixture(executable, "process.stdout.write(Buffer.from([0xff]))")
       manager = await makePnpm(root, executable)
       await expect(Effect.runPromise(manager.version)).rejects.toThrow(/not valid UTF-8/)
     })
@@ -457,7 +450,7 @@ describe("PackageManager.storeRoot", () => {
   it("interrupts a package-manager command that exceeds its deadline", async () => {
     await withFixture("package-manager-timeout", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
-      await writeExecutable(executable, "setInterval(() => {}, 1_000)")
+      await writeFixture(executable, "setInterval(() => {}, 1_000)")
       const manager = await makePnpm(root, executable, { timeoutMs: 100 })
       await expect(Effect.runPromise(manager.fetch)).rejects.toThrow(/did not finish within 100ms/)
     })
@@ -467,16 +460,20 @@ describe("PackageManager.storeRoot", () => {
     await withFixture("package-manager-timeout-tree", async (root) => {
       const executable = NodePath.join(root, "pnpm.mjs")
       const marker = NodePath.join(root, "descendant-survived")
-      const child = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "yes"), 700)`
-      await writeExecutable(
+      const ready = NodePath.join(root, "descendant-started")
+      const child = `require("node:fs").writeFileSync(${JSON.stringify(ready)}, "yes")
+        setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(marker)}, "yes"), 2500)`
+      await writeFixture(
         executable,
         "import { spawn } from \"node:child_process\"\n" +
           `spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore" })\n` +
           "setInterval(() => {}, 1_000)"
       )
-      const manager = await makePnpm(root, executable, { timeoutMs: 250 })
-      await expect(Effect.runPromise(manager.fetch)).rejects.toThrow(/did not finish within 250ms/)
-      await new Promise((resolve) => setTimeout(resolve, 850))
+      const manager = await makePnpm(root, executable, { timeoutMs: 1_500 })
+      await expect(Effect.runPromise(manager.fetch)).rejects.toThrow(/did not finish within 1500ms/)
+      // A timeout during startup would otherwise leave no marker and pass.
+      expect(await Fs.readFile(ready, "utf8")).toBe("yes")
+      await new Promise((resolve) => setTimeout(resolve, 3_000))
       await expect(Fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" })
     })
   })
