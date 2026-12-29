@@ -21,6 +21,7 @@
  */
 import * as BunChildProcessSpawner from "@effect/platform-bun/BunChildProcessSpawner"
 import * as BunHttpClient from "@effect/platform-bun/BunHttpClient"
+import * as BunPath from "@effect/platform-bun/BunPath"
 import type { Jj } from "@smthrs/jj"
 import * as BunJj from "@smthrs/jj/bun/BunJj"
 import { HostServiceIds } from "@smthrs/kernel/HostServices"
@@ -74,8 +75,9 @@ export const implementationIds: Readonly<Record<(typeof HostServiceIds)[number],
   [HostServiceIds[4]]: "@effect/platform-bun/BunHttpClient"
 }
 
-/** The two services `BunChildProcessSpawner` resolves paths and files with. */
-const platform = Layer.mergeAll(BunFileSystem.layer, Path.layer)
+// The public Path service is POSIX on every platform. The spawner passes
+// cwd to the OS, where a Windows drive path must remain absolute.
+const processPlatform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer)
 
 /** Effect's fetch client, told never to follow a redirect on its own. */
 const layerHttpClient: Layer.Layer<HttpClient> = Layer.provide(
@@ -92,8 +94,9 @@ const layerHttpClient: Layer.Layer<HttpClient> = Layer.provide(
  * @slop
  */
 export const layer: Layer.Layer<BunHost> = Layer.mergeAll(
-  platform,
-  Layer.provide(BunChildProcessSpawner.layer, platform),
+  BunFileSystem.layer,
+  Path.layer,
+  Layer.provide(BunChildProcessSpawner.layer, processPlatform),
   BunJj.layer,
   layerHttpClient
 )

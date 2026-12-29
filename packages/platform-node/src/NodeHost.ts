@@ -22,6 +22,7 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
+import * as NodePath from "@effect/platform-node/NodePath"
 import type { Jj } from "@smthrs/jj"
 import * as NodeJj from "@smthrs/jj/node/NodeJj"
 import type { FileSystem } from "effect/FileSystem"
@@ -49,8 +50,9 @@ export { AtomicFileSystem, NodeChildProcessSpawner, NodeFileSystem, NodeHttpClie
  */
 export type NodeHost = FileSystem | Path.Path | ChildProcessSpawner | Jj | HttpClient
 
-/** The two services `NodeChildProcessSpawner` resolves paths and files with. */
-const platform = Layer.mergeAll(AtomicFileSystem.layer, Path.layer)
+// The public Path service is POSIX on every platform. The spawner passes
+// cwd to the OS, where a Windows drive path must remain absolute.
+const processPlatform = Layer.mergeAll(AtomicFileSystem.layer, NodePath.layer)
 
 /**
  * Provides the default Node implementations for the whole closed Host surface.
@@ -59,8 +61,9 @@ const platform = Layer.mergeAll(AtomicFileSystem.layer, Path.layer)
  * @since 0.1.0
  */
 export const layer: Layer.Layer<NodeHost> = Layer.mergeAll(
-  platform,
-  Layer.provide(NodeChildProcessSpawner.layer, platform),
+  AtomicFileSystem.layer,
+  Path.layer,
+  Layer.provide(NodeChildProcessSpawner.layer, processPlatform),
   NodeHttpClient.layerUndici,
   NodeJj.layer
 )
