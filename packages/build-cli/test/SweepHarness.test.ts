@@ -307,10 +307,8 @@ describe("graph output parsing", () => {
   })
 
   it("keeps the documented defaults pointing at the frozen artifacts", () => {
-    expect(defaults.expectations.endsWith("packages/build-cli/test/fixtures/sweep-expectations.json")).toBe(
-      true
-    )
-    expect(defaults.cli.endsWith("packages/build-cli/src/main.js")).toBe(true)
+    expect(defaults.expectations).toBe(expectationsPath)
+    expect(defaults.cli).toBe(NodePath.resolve(import.meta.dirname, "../src/main.js"))
     expect(defaults.invoke).toBe("run {label}")
   })
 })

@@ -343,14 +343,16 @@ describe("PackageManager.storeRoot", () => {
       )
       const manager = await makePnpm(root, executable)
       await Effect.runPromise(manager.fetch)
-      expect(JSON.parse(await Fs.readFile(invocation, "utf8"))).toEqual([
+      const args = JSON.parse(await Fs.readFile(invocation, "utf8")) as Array<string>
+      const store = args.pop()
+      expect(args).toEqual([
         "fetch",
         "--frozen-lockfile",
         "--ignore-scripts",
         "--reporter=append-only",
-        "--store-dir",
-        NodePath.join(root, ".flows/store/pnpm")
+        "--store-dir"
       ])
+      expect(NodePath.normalize(store ?? "")).toBe(NodePath.join(root, ".flows/store/pnpm"))
     })
   })
 
