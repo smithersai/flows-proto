@@ -9,7 +9,7 @@ import {
   Plug,
   Server
 } from "lucide-react"
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import type { KeyboardEvent, ReactNode, RefObject } from "react"
 import { useController } from "./ControllerContext"
 import { composeRefs, stampFlows, stampTestIds } from "./FlowStamp"
@@ -415,11 +415,9 @@ export function Composer({
       .from({ session: collections.sessions })
       .select(({ session }) => ({ id: session.id, draft: session.draft }))
   )
-  const [slashMenu, setSlashMenu] = useState<{ draft: string; index: number; dismissed: boolean }>({
-    draft: "",
-    index: 0,
-    dismissed: false
-  })
+  const [slashMenu, setSlashMenu] = useState<{ draft: string; index: number; dismissed: boolean }>()
+  const slashListId = useId()
+  const slashOptionId = (index: number): string => `${slashListId}-${index}`
   const draft = draftRows[0]?.draft ?? controller.store.session().draft
 
   const slashQuery = draft.startsWith("/") && !draft.slice(1).includes(" ")
@@ -433,9 +431,9 @@ export function Composer({
    * Enter only reaches a flow through this menu).
    */
   const slashMatches = slashQuery === undefined ? [] : controller.slashItems(slashQuery)
-  const slashMenuLive = slashMenu.draft === draft ? slashMenu : { draft, index: 0, dismissed: false }
-  const slashOpen = slashMatches.length > 0 && !slashMenuLive.dismissed
-  const slashHighlighted = Math.min(slashMenuLive.index, slashMatches.length - 1)
+  const slashMenuLive = slashMenu?.draft === draft ? slashMenu : undefined
+  const slashOpen = slashMatches.length > 0 && !slashMenuLive?.dismissed
+  const slashHighlighted = Math.min(slashMenuLive?.index ?? 0, slashMatches.length - 1)
 
   const slashList = useRef<HTMLDivElement>(null)
   const highlightSlash = (index: number): void => {
@@ -443,8 +441,12 @@ export function Composer({
     setSlashMenu({ draft, index, dismissed: false })
   }
 
+  const dismissSlashMenu = (): void => {
+    if (slashOpen) setSlashMenu({ draft, index: slashHighlighted, dismissed: true })
+  }
+
   const runSlashCommand = (name: string): void => {
-    setSlashMenu({ draft: "", index: 0, dismissed: false })
+    setSlashMenu(undefined)
     controller.changeDraft("")
     controller.runCommand(name)
   }
@@ -474,7 +476,7 @@ export function Composer({
     }
     if (event.key === "Escape") {
       event.preventDefault()
-      setSlashMenu({ draft, index: slashHighlighted, dismissed: true })
+      dismissSlashMenu()
     }
   }
 
@@ -482,17 +484,27 @@ export function Composer({
     <>
       {slashOpen ?
         (
-          <div key={draft} ref={slashList} className="slash-menu" role="listbox" aria-label="Slash commands">
+          <div
+            key={draft}
+            id={slashListId}
+            ref={slashList}
+            className="slash-menu"
+            role="listbox"
+            aria-label="Slash commands"
+          >
             {slashMatches.map((item, index) => (
               <button
                 type="button"
                 key={item.flow.name}
+                id={slashOptionId(index)}
                 role="option"
+                tabIndex={-1}
                 aria-selected={index === slashHighlighted}
                 data-highlighted={index === slashHighlighted ? "true" : "false"}
                 data-gold={item.recommended}
                 data-flow={item.flow.name}
                 className="slash-menu-item"
+                onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSlashMenu({ draft, index, dismissed: false })}
                 onClick={() => runSlashCommand(item.flow.name)}
               >
@@ -526,14 +538,27 @@ export function Composer({
         <ChatComposer
           className="smithers-composer"
           value={draft}
-          onValueChange={controller.changeDraft}
+          onValueChange={(value) => {
+            // Retyping the same query after Escape starts a fresh selection.
+            if (slashMenu) setSlashMenu(undefined)
+            controller.changeDraft(value)
+          }}
           onSubmit={(text) => {
             controller.runCommandArgs("send", text)
           }}
           onStop={() => controller.runCommand("chat.stop")}
           placeholder={placeholder}
           lifecycleStatus={typing ? "submitted" : "ready"}
-          textareaProps={{ autoFocus, onKeyDown: onComposerKeyDown, ...COMPOSER_INPUT_TEST_ID }}
+          textareaProps={{
+            autoFocus,
+            onKeyDown: onComposerKeyDown,
+            // Let Tab and Shift+Tab move naturally. Option presses keep focus here until click.
+            onBlur: dismissSlashMenu,
+            "aria-autocomplete": slashOpen ? "list" : undefined,
+            "aria-controls": slashOpen ? slashListId : undefined,
+            "aria-activedescendant": slashOpen ? slashOptionId(slashHighlighted) : undefined,
+            ...COMPOSER_INPUT_TEST_ID
+          }}
           actions={
             <div className="composer-actions">
               <ComposerConnect

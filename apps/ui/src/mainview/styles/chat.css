@@ -843,6 +843,14 @@
 	background: var(--popover, #fffefa);
 	box-shadow: 0 8px 24px rgb(33 29 24 / 12%);
 }
+/* Position above the composer so the popup leaves the draft clickable. */
+.composer-surfaces {
+	position: static;
+}
+.composer-surfaces .composer-menu-list {
+	left: auto;
+	right: 0;
+}
 .composer-menu-item {
 	display: flex;
 	align-items: center;

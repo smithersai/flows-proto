@@ -169,7 +169,7 @@ function App() {
    * Outside-pointer dismissal belongs to the shell that owns both menus.
    * Capture keeps the original click working and removes global listeners —
    * React remains a projection, and controller disposal owns every external
-   * subscription. If focus was inside Surfaces, return it to its trigger.
+   * subscription. Return focus to Surfaces only if the press left it stranded.
    */
   const onShellPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const target = event.target
@@ -177,7 +177,11 @@ function App() {
     if (session.surfacesMenuOpen && target.closest(".composer-surfaces") === null) {
       const heldFocus = document.activeElement?.closest(".composer-surfaces") !== null
       controller.runCommand("surfaces")
-      if (heldFocus) requestAnimationFrame(() => surfacesTriggerRef.current?.focus())
+      if (heldFocus) {
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) surfacesTriggerRef.current?.focus()
+        })
+      }
     }
     if (session.connectMenuOpen === true && target.closest(".composer-connect") === null) {
       controller.closeConnectMenu()
