@@ -12,11 +12,6 @@ import { expect, it } from "vitest"
 const root = resolve(import.meta.dirname, "..")
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc")
 
-const run = (cwd: string, ...args: Array<string>) => {
-  const result = spawnSync(process.execPath, args, { cwd, encoding: "utf8", timeout: 25_000 })
-  expect(result.status, result.error?.message ?? result.stdout + result.stderr).toBe(0)
-}
-
 const consumer = `
 import { SuperviseRuntime, Sync } from "@smthrs/gateway"
 import { makeNoop, type Service } from "@smthrs/gateway/SuperviseRuntime"
@@ -33,6 +28,17 @@ service.scan("now")
 `
 
 it("checks published root and subpath declarations for ESM and CommonJS", () => {
+  // A loaded runner can spend most of the 50 s subprocess budget in either
+  // compiler. Share one deadline and leave 10 s for setup and cleanup.
+  const deadline = performance.now() + 50_000
+  const run = (stage: string, cwd: string, ...args: Array<string>) => {
+    const timeout = Math.ceil(deadline - performance.now())
+    if (timeout <= 0) throw new Error(`${stage}: package test deadline expired`)
+    const result = spawnSync(process.execPath, args, { cwd, encoding: "utf8", timeout })
+    const detail = result.error?.message ?? result.stdout + result.stderr
+    expect(result.status, `${stage} (${timeout} ms remaining): ${detail}`).toBe(0)
+  }
+
   // A concurrent package build must retain ownership of the real dist.
   const fixture = mkdtempSync(join(root, ".package-test-"))
   try {
@@ -49,7 +55,7 @@ it("checks published root and subpath declarations for ESM and CommonJS", () => 
     // Give the consumer its own package scope so TypeScript cannot resolve
     // @smthrs/gateway as a self-reference to the workspace source exports.
     writeFileSync(join(fixture, "package.json"), JSON.stringify({ private: true }))
-    run(installed, "scripts/build.mjs")
+    run("Build declarations", installed, "scripts/build.mjs")
 
     writeFileSync(join(fixture, "consumer.mts"), consumer)
     writeFileSync(
@@ -74,7 +80,7 @@ const fromCovers: typeof covers = gateway.Sync.SyncProtocol.covers
     }
     const files = ["consumer.mts", "consumer.cts"]
     writeFileSync(join(fixture, "tsconfig.json"), JSON.stringify({ compilerOptions, files }))
-    run(fixture, tsc, "-p", "tsconfig.json")
+    run("Check installed consumers", fixture, tsc, "-p", "tsconfig.json")
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
