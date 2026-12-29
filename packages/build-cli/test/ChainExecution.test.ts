@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import * as AnvilExec from "../src/AnvilExec.ts"
 import { makeCli, normalizeArgv } from "../src/Cli.ts"
 import * as DockerExec from "../src/DockerExec.ts"
+import * as PackageTree from "../src/PackageTree.ts"
 
 const fixture = NodePath.resolve(import.meta.dirname, "fixtures/chain-exec")
 const temporaryDirectories: Array<string> = []
@@ -152,7 +153,11 @@ export const Package = S.Package({ targets: { artifacts, srcs } })
   }, 120_000)
 })
 
-describe.sequential("Docker package execution", () => {
+// Linux CI provisions Buildx and must exercise the full integration. On the
+// other runners an installed CLI still has to reach a working daemon.
+const runDocker = process.platform === "linux" || PackageTree.findOnPath("docker") !== undefined
+
+describe.runIf(runDocker)("Docker package execution", { concurrent: false }, () => {
   it("builds an OCI archive through CAS and restores it on a cache hit", async () => {
     const root = await workspace()
     const built = await serve(root, ["//:dockerBuild"])
@@ -207,10 +212,10 @@ describe.sequential("Docker package execution", () => {
   })
 })
 
-describe("Docker service spec", () => {
+describe.runIf(runDocker)("Docker service spec", () => {
   it("removes its own stale container before running and after stopping", async () => {
     const docker = await DockerExec.resolveDocker()
-    if (!docker.ok) return
+    if (!docker.ok) throw new Error(docker.refusal)
     const spec = await DockerExec.serviceSpec({
       label: "//:dockerService",
       cwd: process.cwd(),
@@ -224,7 +229,49 @@ describe("Docker service spec", () => {
   })
 })
 
-describe("host refusals and Anvil secret resolution", () => {
+// Keep other launchers available to the CLI and restore the original PATH
+// even if planning or one of the checks throws.
+const withoutLauncher = async <A>(name: string, run: () => Promise<A>): Promise<A> => {
+  const saved = process.env["PATH"]
+  const entries: Array<string> = []
+  for (const entry of (saved ?? "").split(NodePath.delimiter)) {
+    if (entry === "") continue
+    const present = await Fs.access(NodePath.join(entry, name)).then(() => true, () => false)
+    if (!present) entries.push(entry)
+  }
+  try {
+    process.env["PATH"] = entries.join(NodePath.delimiter)
+    return await run()
+  } finally {
+    if (saved === undefined) delete process.env["PATH"]
+    else process.env["PATH"] = saved
+  }
+}
+
+describe.sequential("host refusals and Anvil secret resolution", () => {
+  it("reports missing Docker for builds, services and push plans without creating outputs", async () => {
+    const root = await workspace()
+    const refusal = "host binary \"docker\" is not present on PATH"
+    await withoutLauncher("docker", async () => {
+      expect(await DockerExec.resolveDocker()).toEqual({
+        ok: false,
+        refusal,
+        identity: { tag: "Docker", absent: true }
+      })
+      for (const target of ["dockerBuild", "dockerBake", "dockerConsumer"]) {
+        const result = await serve(root, ["//:" + target])
+        expect(result.exitCode, target).toBe(1)
+        expect(result.logs, target).toContain(refusal)
+      }
+      const plan = await serve(root, ["//:dockerPush", "--plan"])
+      expect(plan.exitCode, plan.logs).toBe(0)
+      expect(plan.output).toContain(JSON.stringify(refusal))
+    })
+    for (const output of ["docker-image", "docker-image-fixture"]) {
+      await expect(Fs.stat(NodePath.join(root, output))).rejects.toMatchObject({ code: "ENOENT" })
+    }
+  })
+
   it("plans a typed Mise refusal from the declared config when mise is absent", async () => {
     const root = await workspace()
     await Fs.writeFile(NodePath.join(root, "mise.toml"), "[tools]\nmockery = \"2.53.6\"\n", "utf8")
@@ -248,23 +295,7 @@ export const Package = S.Package({ targets: { tool } })
 `,
       "utf8"
     )
-    // The claim is "when mise is absent": drop every PATH entry that carries a
-    // mise launcher for the duration, so a host with mise installed neither
-    // masks the refusal nor installs the fixture's pin.
-    const savedPath = process.env["PATH"]
-    const withoutMise: Array<string> = []
-    for (const entry of (savedPath ?? "").split(NodePath.delimiter)) {
-      if (entry === "") continue
-      const present = await Fs.access(NodePath.join(entry, "mise")).then(() => true, () => false)
-      if (!present) withoutMise.push(entry)
-    }
-    process.env["PATH"] = withoutMise.join(NodePath.delimiter)
-    let result: Awaited<ReturnType<typeof serve>>
-    try {
-      result = await serve(root, ["//:tool", "--plan"])
-    } finally {
-      process.env["PATH"] = savedPath
-    }
+    const result = await withoutLauncher("mise", () => serve(root, ["//:tool", "--plan"]))
     expect(result.exitCode).toBe(0)
     expect(result.output).toContain("host binary")
     expect(result.output).toContain("mise")
