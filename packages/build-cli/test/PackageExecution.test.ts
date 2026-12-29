@@ -5,6 +5,7 @@ import * as Os from "node:os"
 import * as NodePath from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { makeCli, normalizeArgv } from "../src/Cli.ts"
+import { installVersionProbe } from "./NativeExecutable.ts"
 
 /** Temp directories this file created; removed after the suite so a run leaves nothing in the OS temp dir. */
 const temporaryDirectories: Array<string> = []
@@ -536,9 +537,13 @@ describe("NodeModule.Bin resolution through the package bin map", () => {
       NodePath.join("node_modules", ...packageName.split("/"), "package.json"),
       `${JSON.stringify({ name: packageName, version: "1.0.0", bin })}\n`
     )
+    const directory = NodePath.join(root, "node_modules", ".bin")
+    await Fs.mkdir(directory, { recursive: true })
+    // A real package executable must be directly spawnable. Keep the Node
+    // copies out of the fixture commit, like an ordinary installation.
+    await write(root, ".gitignore", "/node_modules/.bin/\n")
     for (const name of binNames) {
-      await write(root, NodePath.join("node_modules", ".bin", name), "#!/bin/sh\nexit 0\n")
-      await Fs.chmod(NodePath.join(root, "node_modules", ".bin", name), 0o755)
+      await installVersionProbe(NodePath.join(directory, process.platform === "win32" ? name + ".exe" : name))
     }
   }
 
@@ -549,7 +554,7 @@ describe("NodeModule.Bin resolution through the package bin map", () => {
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { stringy: S.Shell.Test({ bin: S.NodeModule.Bin("@scope/stringy") }) } })
+export const Package = S.Package({ targets: { stringy: S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("@scope/stringy") }) } })
 `
     )
     // Only the basename entry exists: resolving any other name would refuse.
@@ -567,7 +572,7 @@ export const Package = S.Package({ targets: { stringy: S.Shell.Test({ bin: S.Nod
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { pw: S.Shell.Test({ bin: S.NodeModule.Bin("@playwright/test") }) } })
+export const Package = S.Package({ targets: { pw: S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("@playwright/test") }) } })
 `
     )
     // `.bin/playwright` exists; `.bin/test` (the basename) deliberately does not.
@@ -586,7 +591,7 @@ export const Package = S.Package({ targets: { pw: S.Shell.Test({ bin: S.NodeModu
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { deadCode: S.Shell.Test({ bin: S.NodeModule.Bin("knip") }) } })
+export const Package = S.Package({ targets: { deadCode: S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("knip") }) } })
 `
     )
     // knip ships { knip, knip-bun }: one argument selects the package-name entry.
@@ -607,7 +612,7 @@ export const Package = S.Package({ targets: { deadCode: S.Shell.Test({ bin: S.No
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { lint: S.Shell.Test({ bin: S.NodeModule.Bin("@biomejs/biome") }) } })
+export const Package = S.Package({ targets: { lint: S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("@biomejs/biome") }) } })
 `
     )
     // The unscoped basename decides: @biomejs/biome resolves the `biome` entry.
@@ -628,8 +633,8 @@ export const Package = S.Package({ targets: { lint: S.Shell.Test({ bin: S.NodeMo
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-const ambiguous = S.Shell.Test({ bin: S.NodeModule.Bin("multi") })
-const explicit = S.Shell.Test({ bin: S.NodeModule.Bin("multi", "beta") })
+const ambiguous = S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("multi") })
+const explicit = S.Shell.Test({ args: ["--version"], bin: S.NodeModule.Bin("multi", "beta") })
 export const Package = S.Package({ targets: { ambiguous, explicit } })
 `
     )

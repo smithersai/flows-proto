@@ -1,8 +1,16 @@
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
-import { afterAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { makeCli, normalizeArgv } from "../src/Cli.ts"
+import { installVersionProbe } from "./NativeExecutable.ts"
+
+vi.mock("node:os", { spy: true })
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.mocked(Os.platform).mockReset()
+})
 
 const temporaryDirectories: Array<string> = []
 
@@ -62,8 +70,24 @@ describe("declared shell scripts run under their shebang interpreter", () => {
   it("resolves `#!/usr/bin/env bash` to the bash on PATH", async () => {
     const root = await workspace()
     const argv = await plan(root, "//:bashScript")
-    expect(argv?.[0]).toMatch(/\/bash$/)
+    const executable = argv?.[0]
+    if (executable === undefined) throw new Error("missing planned interpreter")
+    expect(NodePath.isAbsolute(executable)).toBe(true)
+    expect(NodePath.basename(executable)).toBe(process.platform === "win32" ? "bash.exe" : "bash")
+    await Fs.access(executable, Fs.constants.X_OK)
     expect(argv?.slice(1)).toEqual(["scripts/needs-bash.sh", "fast"])
+  })
+
+  it("uses the first native Windows interpreter even when its path contains spaces", async () => {
+    const root = await workspace()
+    const bin = NodePath.join(root, "Git Tools", "bin")
+    await Fs.mkdir(bin, { recursive: true })
+    const executable = NodePath.join(bin, "bash.exe")
+    await installVersionProbe(executable)
+    vi.mocked(Os.platform).mockReturnValue("win32")
+    vi.stubEnv("PATH", [bin, process.env["PATH"]].join(NodePath.delimiter))
+
+    expect(await plan(root, "//:bashScript")).toEqual([executable, "scripts/needs-bash.sh", "fast"])
   })
 
   it("keeps a script without a shebang under /bin/sh", async () => {

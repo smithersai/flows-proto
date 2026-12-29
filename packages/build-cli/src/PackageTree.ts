@@ -66,15 +66,26 @@ export const findOnPath = (name: string): string | undefined => {
  * @category tools
  * @since 0.1.0
  */
-export const findAllOnPath = (name: string): ReadonlyArray<string> => {
+export const findAllOnPath = (name: string): ReadonlyArray<string> =>
+  findExecutables(name, (process.env["PATH"] ?? "").split(NodePath.delimiter))
+
+/**
+ * Selects a package-local executable without searching the host PATH.
+ *
+ * @category tools
+ * @since 0.1.0
+ */
+export const findInDirectory = (directory: string, name: string): string | undefined =>
+  findExecutables(name, [directory])[0]
+
+const findExecutables = (name: string, directories: ReadonlyArray<string>): ReadonlyArray<string> => {
   const found: Array<string> = []
-  const environmentPath = process.env["PATH"] ?? ""
   // Direct spawns can use node.exe for a declaration of "node". Do not
   // infer command scripts from PATHEXT since those require a shell.
   const names = Os.platform() === "win32" && name !== "" && NodePath.extname(name) === ""
     ? [name + ".exe", name]
     : [name]
-  for (const entry of environmentPath.split(NodePath.delimiter)) {
+  for (const entry of directories) {
     if (entry === "") continue
     for (const file of names) {
       const candidate = NodePath.join(entry, file)

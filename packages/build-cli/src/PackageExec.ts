@@ -1020,22 +1020,16 @@ const resolveTool = async (context: PlanContext, reference: Record<string, unkno
       return outcome
     }
     const bin = resolvedBin.name
-    const path = NodePath.join(context.root, "node_modules", ".bin", bin)
+    const directory = NodePath.join(context.root, "node_modules", ".bin")
+    const path = PackageTree.findInDirectory(directory, bin)
     const version = await moduleVersion(context.root, packageName)
     const identity = { tag: "NodeModuleBin", package: packageName, bin, version }
-    let executable = false
-    try {
-      await Fs.access(path, 1)
-      executable = true
-    } catch {
-      executable = false
-    }
-    outcome = executable
+    outcome = path !== undefined
       ? { _tag: "resolved", tool: { path, identity } }
       : {
         _tag: "refused",
         tool: {
-          refusal: `node_modules binary not found: ${posix(NodePath.relative(context.root, path))} ` +
+          refusal: `node_modules binary not found: node_modules/.bin/${bin} ` +
             `(from S.NodeModule.Bin(${JSON.stringify(packageName)}))`,
           identity: { ...identity, absent: true }
         }

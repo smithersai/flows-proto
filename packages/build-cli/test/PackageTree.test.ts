@@ -45,6 +45,20 @@ describe("host tool lookup", () => {
     expect(PackageTree.findAllOnPath("tool.exe")).toEqual([first, second])
   })
 
+  it("resolves a package executable only in its own directory, preferring a native Windows binary", async () => {
+    vi.mocked(Os.platform).mockReturnValue("win32")
+    vi.stubEnv("PATH", outside)
+    await Fs.writeFile(NodePath.join(outside, "tool.exe"), "", { mode: 0o755 })
+    await Fs.writeFile(NodePath.join(root, "tool.cmd"), "", { mode: 0o755 })
+    expect(PackageTree.findInDirectory(root, "tool")).toBeUndefined()
+
+    const native = NodePath.join(root, "tool.exe")
+    await Fs.writeFile(native, "", { mode: 0o755 })
+    await Fs.writeFile(NodePath.join(root, "tool"), "", { mode: 0o755 })
+    expect(PackageTree.findInDirectory(root, "tool")).toBe(native)
+    expect(PackageTree.findInDirectory(root, "tool.exe")).toBe(native)
+  })
+
   it("does not infer a command script or append a second extension on Windows", async () => {
     vi.mocked(Os.platform).mockReturnValue("win32")
     vi.stubEnv("PATH", root)
@@ -62,6 +76,7 @@ describe("host tool lookup", () => {
     await Fs.writeFile(exe, "", { mode: 0o755 })
     expect(PackageTree.findOnPath("tool")).toBeUndefined()
     expect(PackageTree.findOnPath("tool.exe")).toBe(exe)
+    expect(PackageTree.findInDirectory(root, "tool")).toBeUndefined()
   })
 })
 
