@@ -346,7 +346,11 @@ describe("artifact store", () => {
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-const dist = S.Shell.Build({ command: "mkdir -p dist && printf art > dist/a.txt", outDirs: ["dist"] })
+const dist = S.Shell.Build({
+  bin: S.Runtime.bin,
+  args: ["-e", "const fs = require('node:fs'); fs.mkdirSync('dist', { recursive: true }); fs.writeFileSync('dist/a.txt', 'art')"],
+  outDirs: ["dist"]
+})
 export const Package = S.Package({ targets: { dist } })
 `
     )
@@ -424,7 +428,7 @@ export const Package = S.Package({ targets: { dist } })
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { check: S.Shell.Test({ command: "true" }) } })
+export const Package = S.Package({ targets: { check: S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(0)"] }) } })
 `
     )
     commitAll(root)
@@ -439,12 +443,19 @@ export const Package = S.Package({ targets: { check: S.Shell.Test({ command: "tr
   it("fans Shell.Test shards into independently cached executions", async () => {
     const root = await temporaryWorkspace()
     await write(root, "WORKSPACE.ts", workspaceModule())
-    await write(root, "test.sh", `test "$1" = "--shard=$VITE_SHARD_ID/3"\n`)
+    await write(
+      root,
+      "test.mjs",
+      `import assert from "node:assert/strict"
+assert.match(process.env.VITE_SHARD_ID, /^[1-3]$/)
+assert.equal(process.argv[2], "--shard=" + process.env.VITE_SHARD_ID + "/3")
+`
+    )
     await write(
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { check: S.Shell.Test({ script: S.file("//test.sh"), shards: 3 }) } })
+export const Package = S.Package({ targets: { check: S.Shell.Test({ script: S.file("//test.mjs"), shards: 3 }) } })
 `
     )
     commitAll(root)
@@ -658,7 +669,7 @@ export const Workspace = S.Workspace("pnpmfixture", {
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-export const Package = S.Package({ targets: { check: S.Shell.Test({ command: "true" }) } })
+export const Package = S.Package({ targets: { check: S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(0)"] }) } })
 `
     )
     commitAll(root)
@@ -825,8 +836,8 @@ describe("suite aggregation", () => {
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-const good = S.Shell.Test({ command: "true" })
-const bad = S.Shell.Test({ command: "false" })
+const good = S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(0)"] })
+const bad = S.Shell.Test({ bin: S.Runtime.bin, args: ["-e", "process.exit(1)"] })
 const all = S.Suite({ tests: [good, bad] })
 export const Package = S.Package({ targets: { all, bad, good } })
 `
@@ -959,14 +970,14 @@ export const Package = S.Package({ targets: { gen } })
 
   it("runs the bin form through the same check, drift, and write bracket", async () => {
     const root = await temporaryWorkspace()
-    await write(root, "WORKSPACE.ts", workspaceModule(`  host: S.Host({ bins: ["sh"] }),`))
+    await write(root, "WORKSPACE.ts", workspaceModule(`  host: S.Host({ bins: ["node"] }),`))
     await write(
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
 const gen = S.Generate({
-  bin: S.Host.bin("sh"),
-  args: ["-c", "printf 'generated\\n' > out.gen.txt"],
+  bin: S.Host.bin("node"),
+  args: ["-e", "require('node:fs').writeFileSync('out.gen.txt', 'generated\\\\n')"],
   changes: ["out.gen.txt"]
 })
 export const Package = S.Package({ targets: { gen } })
@@ -989,12 +1000,12 @@ export const Package = S.Package({ targets: { gen } })
 
   it("captures the stdout form inside the same check and write bracket", async () => {
     const root = await temporaryWorkspace()
-    await write(root, "WORKSPACE.ts", workspaceModule(`  host: S.Host({ bins: ["sh"] }),`))
+    await write(root, "WORKSPACE.ts", workspaceModule(`  host: S.Host({ bins: ["node"] }),`))
     await write(
       root,
       "PACKAGE.ts",
       `import { Smithers as S } from "@smthrs/targets"
-const gen = S.Generate({ bin: S.Host.bin("sh"), args: ["-c", "echo generated"], stdout: "out.gen.txt" })
+const gen = S.Generate({ bin: S.Host.bin("node"), args: ["-e", "console.log('generated')"], stdout: "out.gen.txt" })
 export const Package = S.Package({ targets: { gen } })
 `
     )

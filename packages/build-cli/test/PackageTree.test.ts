@@ -7,8 +7,10 @@ import { createHash } from "node:crypto"
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as PackageTree from "../src/PackageTree.ts"
+
+vi.mock("node:os", { spy: true })
 
 let root: string
 let outside: string
@@ -23,6 +25,44 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await Fs.rm(NodePath.dirname(root), { recursive: true, force: true }).catch(() => {})
+})
+
+describe("host tool lookup", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.mocked(Os.platform).mockReset()
+  })
+
+  it("resolves native Windows executables in PATH order and ignores repeated entries", async () => {
+    vi.mocked(Os.platform).mockReturnValue("win32")
+    vi.stubEnv("PATH", [outside, root, outside].join(NodePath.delimiter))
+    const first = NodePath.join(outside, "tool.exe")
+    const second = NodePath.join(root, "tool.exe")
+    await Fs.writeFile(first, "", { mode: 0o755 })
+    await Fs.writeFile(second, "", { mode: 0o755 })
+    expect(PackageTree.findOnPath("tool")).toBe(first)
+    expect(PackageTree.findAllOnPath("tool")).toEqual([first, second])
+    expect(PackageTree.findAllOnPath("tool.exe")).toEqual([first, second])
+  })
+
+  it("does not infer a command script or append a second extension on Windows", async () => {
+    vi.mocked(Os.platform).mockReturnValue("win32")
+    vi.stubEnv("PATH", root)
+    await Fs.writeFile(NodePath.join(root, "tool.cmd"), "", { mode: 0o755 })
+    await Fs.writeFile(NodePath.join(root, "tool.exe.exe"), "", { mode: 0o755 })
+    await Fs.mkdir(NodePath.join(root, "tool.exe"))
+    expect(PackageTree.findOnPath("tool")).toBeUndefined()
+    expect(PackageTree.findOnPath("tool.exe")).toBeUndefined()
+  })
+
+  it("requires the literal executable name on POSIX", async () => {
+    vi.mocked(Os.platform).mockReturnValue("linux")
+    vi.stubEnv("PATH", root)
+    const exe = NodePath.join(root, "tool.exe")
+    await Fs.writeFile(exe, "", { mode: 0o755 })
+    expect(PackageTree.findOnPath("tool")).toBeUndefined()
+    expect(PackageTree.findOnPath("tool.exe")).toBe(exe)
+  })
 })
 
 const sha256 = (bytes: string): string => createHash("sha256").update(bytes).digest("hex")

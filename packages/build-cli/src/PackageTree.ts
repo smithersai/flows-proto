@@ -69,14 +69,21 @@ export const findOnPath = (name: string): string | undefined => {
 export const findAllOnPath = (name: string): ReadonlyArray<string> => {
   const found: Array<string> = []
   const environmentPath = process.env["PATH"] ?? ""
+  // Direct spawns can use node.exe for a declaration of "node". Do not
+  // infer command scripts from PATHEXT since those require a shell.
+  const names = Os.platform() === "win32" && name !== "" && NodePath.extname(name) === ""
+    ? [name + ".exe", name]
+    : [name]
   for (const entry of environmentPath.split(NodePath.delimiter)) {
     if (entry === "") continue
-    const candidate = NodePath.join(entry, name)
-    try {
-      NodeFs.accessSync(candidate, NodeFs.constants.X_OK)
-      if (NodeFs.statSync(candidate).isFile() && !found.includes(candidate)) found.push(candidate)
-    } catch {
-      continue
+    for (const file of names) {
+      const candidate = NodePath.join(entry, file)
+      try {
+        NodeFs.accessSync(candidate, NodeFs.constants.X_OK)
+        if (NodeFs.statSync(candidate).isFile() && !found.includes(candidate)) found.push(candidate)
+      } catch {
+        continue
+      }
     }
   }
   return found
