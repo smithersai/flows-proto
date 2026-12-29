@@ -121,7 +121,7 @@ body {
 
 .aomi-nav-group-label {
   padding: 0.375rem 0.625rem;
-  color: var(--house-foreground-subtle);
+  color: var(--house-foreground-muted);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -158,18 +158,12 @@ body {
 
 .aomi-nav-item[data-active="true"] {
   background: var(--house-accent);
-  color: var(--house-accent-foreground);
+  color: var(--house-foreground);
   font-weight: 500;
 }
 
 .aomi-nav-icon {
   flex-shrink: 0;
-  color: var(--house-foreground-subtle);
-}
-
-.aomi-nav-item:hover .aomi-nav-icon,
-.aomi-nav-item[data-active="true"] .aomi-nav-icon {
-  color: currentcolor;
 }
 
 .aomi-nav-label {
@@ -206,6 +200,13 @@ body {
 
 .aomi-topbar-spacer {
   flex: 1 1 auto;
+}
+
+/* Keep the two editable fields legible against the light shell. */
+.aomi-shell .aomi-search,
+.sui-chat-composer.aomi-composer {
+  --text-placeholder: var(--house-foreground-muted);
+  border-color: var(--house-foreground-muted);
 }
 
 .aomi-search {
@@ -806,7 +807,7 @@ body {
   font-size: 0.85em;
 }
 
-.aomi-shell :is(button, a):focus-visible {
+.aomi-shell :is(button, a, .aomi-search, .sui-chat-composer-input):focus-visible {
   outline: 2px solid var(--house-primary);
   outline-offset: 2px;
 }

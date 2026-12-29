@@ -46,6 +46,13 @@ pnpm test          # replay every flow's recorded fixture, plus the wire contrac
 pnpm test:record   # re-record against the live seat; needs a provider key
 ```
 
+The shell declares a light theme in `src/brand.ts` and sets it in `index.html`
+before first paint. Keep them in sync when changing the theme.
+
+To check the light shell under both OS preferences, run `pnpm dev --host 127.0.0.1 --port 5173 --strictPort`.
+In another terminal, run `pnpm exec playwright install chromium` once, then `pnpm test:ui`.
+The browser test uses an empty session list and never submits a turn.
+
 ## Deploying
 
 ```sh
