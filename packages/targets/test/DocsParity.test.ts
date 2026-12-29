@@ -220,11 +220,11 @@ describe("DocsParity execution", () => {
     try {
       await write("BUILD.ts", "export const root = 1\n")
       await write("package.json", `${JSON.stringify({ name: "fixture", private: true })}\n`)
-      const rulesModule = NodePath.resolve(import.meta.dirname, "../src/Smithers.ts")
+      const rulesModule = import.meta.resolve("../src/Smithers.ts")
       for (const name of ["complete", "stub"]) {
         await write(
           `packages/${name}/BUILD.ts`,
-          `import { PackageManager, Runtime, StandardPackage } from "${rulesModule}"\n` +
+          `import { PackageManager, Runtime, StandardPackage } from ${JSON.stringify(rulesModule)}\n` +
             `const runtime = Runtime.Node({ version: ">=22.19.0" })\n` +
             `const packageManager = PackageManager.Pnpm({ version: "11.21.0", runtime })\n` +
             `export const { docs } = StandardPackage({ packageManager, deps: [], cwd: "packages/${name}" })\n`

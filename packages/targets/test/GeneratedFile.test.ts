@@ -86,7 +86,8 @@ describe("generated file paths", () => {
   it("revalidates a forged public action payload", async () => {
     const directory = await scratchOutside()
     const escaped = NodePath.join(directory, "escaped.txt")
-    const path = NodePath.relative(root, escaped)
+    // Exercise the parent traversal check even on hosts with backslash separators.
+    const path = NodePath.relative(root, escaped).split(NodePath.sep).join("/")
 
     await expect(write(path, "must not escape\n")).rejects.toThrow(/stay inside|leave|escapes the workspace/)
     await expect(Fs.stat(escaped)).rejects.toMatchObject({ code: "ENOENT" })
@@ -105,9 +106,12 @@ describe("atomic generated-file writes", () => {
     const path = NodePath.join(root, "config.json")
     await Fs.writeFile(path, "old\n", { mode: 0o640 })
     await Fs.chmod(path, 0o640)
+    // Windows exposes writability, but cannot represent separate group and owner bits.
+    const originalMode = (await Fs.lstat(path)).mode & 0o7777
+    if (process.platform !== "win32") expect(originalMode).toBe(0o640)
 
     await write("config.json", "new\n")
-    expect((await Fs.lstat(path)).mode & 0o7777).toBe(0o640)
+    expect((await Fs.lstat(path)).mode & 0o7777).toBe(originalMode)
     expect(await Fs.readFile(path, "utf8")).toBe("new\n")
   })
 
