@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema"
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as Input from "../src/Input.ts"
 import {
   assertPackageName,
@@ -28,7 +28,10 @@ import * as PackageJsonTemplate from "../src/PackageJsonTemplate.ts"
 import * as Target from "../src/Target.ts"
 import { TsBuild } from "../src/TsBuild.ts"
 import { Vitest } from "../src/Vitest.ts"
+import { writeModelCli } from "./ModelCli.ts"
 import { packageManager } from "./toolchain.ts"
+
+vi.mock("node:child_process", async () => (await import("./ModelCli.ts")).fixtureProcesses())
 
 let root: string
 
@@ -524,15 +527,7 @@ describe("generated fields, cache, and refresh", () => {
   /** A fake engine CLI that answers with one claude-shaped JSON envelope. */
   const fakeClaude = async (answer: string): Promise<string> => {
     const path = NodePath.join(root, "fake-claude.mjs")
-    await Fs.writeFile(
-      path,
-      `process.stdout.write(JSON.stringify({ result: ${JSON.stringify(answer)} }))\n`,
-      "utf8"
-    )
-    const shim = NodePath.join(root, "fake-claude")
-    await Fs.writeFile(shim, `#!/bin/sh\nexec node ${JSON.stringify(path)}\n`, "utf8")
-    await Fs.chmod(shim, 0o755)
-    return shim
+    return writeModelCli(path, `process.stdout.write(JSON.stringify({ result: ${JSON.stringify(answer)} }))\n`)
   }
 
   const withGenerated = (over: Partial<SyncPayload> = {}): SyncPayload =>

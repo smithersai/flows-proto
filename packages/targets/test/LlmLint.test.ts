@@ -3,10 +3,13 @@ import { execFile } from "node:child_process"
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as Input from "../src/Input.ts"
 import * as LlmLint from "../src/LlmLint.ts"
 import * as Target from "../src/Target.ts"
+import { writeModelCli } from "./ModelCli.ts"
+
+vi.mock("node:child_process", async () => (await import("./ModelCli.ts")).fixtureProcesses())
 
 let root: string
 
@@ -44,19 +47,16 @@ const fakeCli = async (
 ): Promise<FakeCli> => {
   const executable = NodePath.join(root, `${name}.mjs`)
   const record = NodePath.join(root, `${name}.calls`)
-  await Fs.writeFile(
+  await writeModelCli(
     executable,
-    "#!/usr/bin/env node\n" +
-      "import { appendFileSync } from \"node:fs\"\n" +
+    "import { appendFileSync } from \"node:fs\"\n" +
       "let stdin = \"\"\n" +
       "process.stdin.setEncoding(\"utf8\")\n" +
       "for await (const chunk of process.stdin) stdin += chunk\n" +
       `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.slice(2), stdin }) + "\\n")\n` +
       `process.stdout.write(${JSON.stringify(stdout)})\n` +
-      `process.exit(${exitCode})\n`,
-    "utf8"
+      `process.exit(${exitCode})\n`
   )
-  await Fs.chmod(executable, 0o755)
   return {
     executable,
     calls: async () => {
@@ -68,9 +68,7 @@ const fakeCli = async (
 
 const scriptCli = async (name: string, body: string): Promise<string> => {
   const executable = NodePath.join(root, `${name}.mjs`)
-  await Fs.writeFile(executable, `#!/usr/bin/env node\n${body}\n`, "utf8")
-  await Fs.chmod(executable, 0o755)
-  return executable
+  return writeModelCli(executable, body)
 }
 
 const payload = (overrides: Partial<LlmLint.Payload> = {}): LlmLint.Payload => ({
