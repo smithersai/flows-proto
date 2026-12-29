@@ -1,0 +1,2 @@
+# The root generator and its drift check compare the exact bytes of this file.
+/tsconfig.json text eol=lf
