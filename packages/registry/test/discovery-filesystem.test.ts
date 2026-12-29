@@ -78,6 +78,7 @@ const virtualFileSystem = (nodes: Map<string, Node>): FileSystem.FileSystem =>
     }
   })
 
+// The virtual tree uses POSIX keys independently of the test host.
 const root = "/vfs"
 
 const tree = (nodes: Readonly<Record<string, Node>>): Map<string, Node> => new Map(Object.entries(nodes))
@@ -92,7 +93,7 @@ const scan = (nodes: Map<string, Node>, source: Partial<Source> = {}) =>
         naming: "path",
         ...source
       })
-    }).pipe(Effect.provide(NodePath.layer))
+    }).pipe(Effect.provide(NodePath.layerPosix))
   )
 
 const scanError = (nodes: Map<string, Node>, source: Partial<Source> = {}) =>
@@ -107,7 +108,7 @@ const scanError = (nodes: Map<string, Node>, source: Partial<Source> = {}) =>
           ...source
         })
       )
-    }).pipe(Effect.provide(NodePath.layer))
+    }).pipe(Effect.provide(NodePath.layerPosix))
   )
 
 const skill = (description: string, name?: string): Node => ({
@@ -232,6 +233,30 @@ describe("Discovery host failures", () => {
 })
 
 describe("Discovery traversal", () => {
+  it("keeps flow names portable while addressing Windows files by their native path", async () => {
+    const directory = "C:\\workspace\\flows"
+    const file = directory + "\\review\\draft\\SKILL.md"
+    const nodes = tree({
+      [directory]: { kind: "directory", entries: ["review"] },
+      [directory + "\\review"]: { kind: "directory", entries: ["draft"] },
+      [directory + "\\review\\draft"]: { kind: "directory", entries: ["SKILL.md"] },
+      [file]: { kind: "file", contents: "---\ndescription: Reviews a draft.\ncapabilities: []\n---\nDraft." }
+    })
+    const result = await Effect.runPromise(
+      Effect.gen(function*() {
+        const path = yield* Path.Path
+        return yield* Discovery.make(virtualFileSystem(nodes), path).scan({
+          source: "windows",
+          root: directory,
+          naming: "path"
+        })
+      }).pipe(Effect.provide(NodePath.layerWin32))
+    )
+
+    expect(result.entries).toMatchObject([{ name: "review/draft", path: file }])
+    expect(result.warnings).toEqual([])
+  })
+
   it("skips ancestor links without suppressing sibling aliases of a directory", async () => {
     const visits: Array<string> = []
     const directory = (ino: number) => ({ ...info("Directory", 0), ino: Option.some(ino) })
@@ -254,7 +279,7 @@ describe("Discovery traversal", () => {
             Effect.succeed(new TextEncoder().encode("export default Flow.make({ description: \"Item\" })"))
         })
         return yield* Discovery.make(fs, path).scan({ source: "virtual", root, naming: "path" })
-      }).pipe(Effect.provide(NodePath.layer))
+      }).pipe(Effect.provide(NodePath.layerPosix))
     )
 
     expect(visits).toEqual([root, `${root}/left`, `${root}/right`])
@@ -507,7 +532,7 @@ describe("Discovery module entries", () => {
 
 describe("Registry over a virtual host", () => {
   const registryLayer = (nodes: Map<string, Node>, sources: ReadonlyArray<Source>) => {
-    const platform = Layer.merge(Layer.succeed(FileSystem.FileSystem)(virtualFileSystem(nodes)), NodePath.layer)
+    const platform = Layer.merge(Layer.succeed(FileSystem.FileSystem)(virtualFileSystem(nodes)), NodePath.layerPosix)
     return Registry.layer({ sources }).pipe(
       Layer.provide(Layer.merge(Discovery.layer.pipe(Layer.provide(platform)), platform))
     )

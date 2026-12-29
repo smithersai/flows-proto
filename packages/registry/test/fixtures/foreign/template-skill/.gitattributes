@@ -1,0 +1,2 @@
+# Preserve the upstream fixture bytes when Git defaults to CRLF.
+SKILL.md text eol=lf

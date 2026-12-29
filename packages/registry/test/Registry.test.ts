@@ -1,6 +1,7 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
 import { Deferred, Effect, Fiber, FileSystem, Layer, Option } from "effect"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
@@ -18,8 +19,8 @@ import type { DiscoveryError, RegistryError } from "../src/RegistryError.ts"
 import { discoveryError } from "../src/RegistryError.ts"
 
 const fixtures = fileURLToPath(new URL("./fixtures", import.meta.url))
-const projectRoot = `${fixtures}/project/flows`
-const foreignRoot = `${fixtures}/foreign`
+const projectRoot = join(fixtures, "project", "flows")
+const foreignRoot = join(fixtures, "foreign")
 
 const project: Source = {
   source: "project",
@@ -116,13 +117,13 @@ describe("Registry", () => {
     expect(result.descriptor.output._tag).toBe("MarkdownOutput")
     expect(result.body._tag).toBe("Prompt")
     expect(result.rendered).toContain("Do not overwrite the source document")
-    expect(result.rendered).toContain(`- Base directory: ${foreignRoot}/pdf`)
+    expect(result.rendered).toContain(`- Base directory: ${join(foreignRoot, "pdf")}`)
     expect(result.rendered.endsWith("\n\nExtract report.pdf")).toBe(true)
     if (result.body._tag === "Prompt") {
       expect(result.body.text).toContain("# PDF Processing")
       expect(result.body.text).not.toContain("name: pdf-processing")
       expect(result.body.text.startsWith("---")).toBe(false)
-      expect(result.body.baseDirectory).toBe(`${foreignRoot}/pdf`)
+      expect(result.body.baseDirectory).toBe(join(foreignRoot, "pdf"))
     }
   })
 
@@ -430,7 +431,7 @@ describe("Registry", () => {
 
     expect(
       warnings.some(
-        (warning) => warning.code === "missing_description" && warning.path.endsWith("/broken/flow.mdx")
+        (warning) => warning.code === "missing_description" && warning.path === join(projectRoot, "broken", "flow.mdx")
       )
     ).toBe(true)
   })
