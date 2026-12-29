@@ -10,7 +10,7 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { Effect } from "effect"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -27,6 +27,9 @@ const closeMarker = process.argv[2]
 const pending = []
 
 if (closeMarker) {
+  fs.writeFileSync(closeMarker + ".pid", String(process.pid))
+  // Closing the client's pipes alone must not make this process exit.
+  setInterval(() => {}, 1000)
   process.on("SIGTERM", () => {
     fs.writeFileSync(closeMarker, "closed")
     process.exit(0)
@@ -66,7 +69,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       succeed(request, { tools: [{ name: "" }] })
       return
     }
-    succeed(request, {
+    const catalog = {
       tools: [
         {
           name: "add",
@@ -75,11 +78,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         },
         { name: "error", description: 42 }
       ]
-    })
-    if (mode === "close-stdin") {
-      setImmediate(() => fs.closeSync(0))
-      setInterval(() => {}, 1000)
     }
+    if (mode === "close-stdin") {
+      // Close both the stream and fd 0. Windows can keep a separate pipe
+      // handle in libuv. Only finish the handshake once the reader is gone.
+      setInterval(() => {}, 1000)
+      process.stdin.once("close", () => {
+        fs.closeSync(0)
+        succeed(request, catalog)
+      })
+      process.stdin.destroy()
+      return
+    }
+    succeed(request, catalog)
     return
   }
 
@@ -195,10 +206,13 @@ describe("McpClient against a real MCP server", () => {
   it("fails a pending call when the server closes stdin", async () => {
     const error = await execute(Effect.scoped(Effect.gen(function*() {
       const client = yield* connectNode("close-stdin")
-      yield* Effect.sleep("100 millis")
       return yield* Effect.flip(client.callTool("add", { a: 1, b: 2 }).pipe(Effect.timeout("2 seconds")))
     })))
-    expect(error).toMatchObject({ code: "connection_closed", server: "close-stdin" })
+    expect(error).toMatchObject({
+      code: "connection_closed",
+      server: "close-stdin",
+      message: "MCP server \"close-stdin\" stdin closed"
+    })
   })
 
   it("allows callers to bound an unresponsive request", async () => {
@@ -213,8 +227,19 @@ describe("McpClient against a real MCP server", () => {
     const directory = mkdtempSync(join(tmpdir(), "flows-mcp-scope-"))
     const marker = join(directory, "closed")
     try {
-      await execute(Effect.scoped(Effect.asVoid(connectNode("normal", [marker]))))
-      await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 2_000 })
+      const pid = await execute(Effect.scoped(Effect.gen(function*() {
+        yield* connectNode("normal", [marker])
+        const child = Number(readFileSync(marker + ".pid", "utf8"))
+        expect(child).toBeGreaterThan(0)
+        expect(process.kill(child, 0)).toBe(true)
+        return child
+      })))
+      // A zero signal probes liveness without terminating the child. Windows
+      // terminates it directly, so only POSIX can also check the signal handler.
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" })), {
+        timeout: 2_000
+      })
+      if (process.platform !== "win32") expect(existsSync(marker)).toBe(true)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

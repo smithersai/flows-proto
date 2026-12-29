@@ -117,7 +117,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await Fs.rm(root, { recursive: true, force: true })
+  // Windows can briefly retain the working directory of a killed model process.
+  await Fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 describe("LlmLint.review context files", () => {
