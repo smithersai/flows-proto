@@ -532,21 +532,23 @@ const optionalOpenFlag = (name: "O_NOFOLLOW" | "O_NONBLOCK"): number =>
  * run, and it never gets to consume unbounded memory.
  */
 const readEntryFile = async (path: string): Promise<unknown> => {
-  let text: string | undefined
-  // A concurrent writer publishes by renaming a new file onto this path, which
-  // loses the identity check against a file that no longer exists. That is a
-  // race, not a refusal, and retrying reads the newly published entry. Every
-  // writer of one key writes the same bytes, so a retry cannot widen what is
-  // accepted. A genuine refusal — a link, a FIFO, a directory, an oversize
-  // file — returns immediately without retrying.
-  for (let attempt = 0; attempt < 3 && text === undefined; attempt += 1) {
+  // Eight concurrent publishers can replace the file seven times between
+  // lstat and open. Give each replacement a fresh identity check, while
+  // keeping the separate budget for allocating and reading a full entry.
+  const maxOpens = 8
+  let readsRemaining = 3
+  for (let attempt = 0; attempt < maxOpens && readsRemaining > 0; attempt += 1) {
     let expected: NodeFs.BigIntStats
     try {
       expected = await Fs.lstat(path, { bigint: true })
     } catch {
       return null
     }
-    if (!expected.isFile() || expected.size > BigInt(entryLimit) || expected.nlink !== 1n) return null
+    if (!expected.isFile() || expected.size > BigInt(entryLimit)) return null
+    // On macOS a rename during lstat can leave the observed inode unlinked.
+    // Recheck the path from scratch. Only a single live link may be opened.
+    if (expected.nlink === 0n) continue
+    if (expected.nlink !== 1n) return null
     let handle: Fs.FileHandle
     try {
       handle = await Fs.open(
@@ -569,6 +571,7 @@ const readEntryFile = async (path: string): Promise<unknown> => {
         opened.mtimeNs === expected.mtimeNs &&
         opened.ctimeNs === expected.ctimeNs
       ) {
+        readsRemaining -= 1
         // One byte of slack detects growth after the descriptor stat without
         // ever allocating more than the advertised entry ceiling.
         const buffer = Buffer.allocUnsafe(Number(opened.size) + 1)
@@ -607,14 +610,14 @@ const readEntryFile = async (path: string): Promise<unknown> => {
     } catch {
       candidate = undefined
     }
-    text = candidate
+    if (candidate === undefined) continue
+    try {
+      return JSON.parse(candidate) as unknown
+    } catch {
+      return null
+    }
   }
-  if (text === undefined) return null
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return null
-  }
+  return null
 }
 
 const readLocal = async (cacheRoot: string, key: string): Promise<CachedResult | null> => {
