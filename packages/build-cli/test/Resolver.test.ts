@@ -463,6 +463,15 @@ describe("edges and bounds", () => {
     await expect(loadResolverConfig({ workspaceRoot: root })).rejects.toThrow(/not valid JSONC/)
   })
 
+  it("reports a JSONC error for a config path containing a backslash", async () => {
+    // On POSIX the backslash remains part of the filename. This exercises
+    // TypeScript's Windows path check on both platforms.
+    const tsconfig = "configs\\broken.json"
+    await write(tsconfig, "{not valid jsonc")
+    await expect(loadResolverConfig({ workspaceRoot: root, tsconfig }))
+      .rejects.toThrow(`tsconfig is not valid JSONC: ${tsconfig}:`)
+  })
+
   it("refuses a baseUrl escaping the workspace", async () => {
     await write("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: "../.." } }))
     await expect(loadResolverConfig({ workspaceRoot: root })).rejects.toThrow(/outside the workspace/)

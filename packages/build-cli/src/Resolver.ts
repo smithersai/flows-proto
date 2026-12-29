@@ -222,7 +222,9 @@ const readTsconfigChain = async (
     throw new ResolverConfigError(`tsconfig could not be read: ${relativePath}: ${failureMessage(cause)}`)
   }
   sources.push({ path: posix(NodePath.normalize(relativePath)), digest: sha256(text) })
-  const parsed = ts.parseConfigFileTextToJson(absolute, text)
+  // TypeScript expects forward slashes when reporting syntax errors. Keep
+  // the original path for disk access and the workspace-relative diagnostic.
+  const parsed = ts.parseConfigFileTextToJson(absolute.replaceAll("\\", "/"), text)
   if (parsed.error !== undefined) {
     throw new ResolverConfigError(
       `tsconfig is not valid JSONC: ${relativePath}: ${ts.flattenDiagnosticMessageText(parsed.error.messageText, " ")}`
