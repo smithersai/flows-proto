@@ -47,22 +47,23 @@ const decoder = new TextDecoder()
  *
  * It emulates the three default probes rather than matching their exact
  * rendered text: a command fed a `stdin` stream echoes it, a command carrying
- * `HOST_CONTRACT_ENV` echoes that, and `printf` echoes its arguments. Anything
- * else is silent. Everything about the handle is the smallest thing that
+ * `HOST_CONTRACT_ENV` echoes that, and a print probe echoes its last argument.
+ * Anything else is silent. Everything about the handle is the smallest thing that
  * satisfies `ChildProcessHandle`.
  */
 const layerSpawnerSupported: Layer.Layer<ChildProcessSpawner> = Layer.succeed(ChildProcessSpawner)(
   makeSpawner((command) =>
     Effect.gen(function*() {
-      const stdin = command._tag === "StandardCommand" ? command.options.stdin : undefined
+      // Keep this invariant on Unix too, where a shell-based regression can pass.
+      if (command._tag !== "StandardCommand") throw new Error("Expected one portable runtime command")
+      expect(command.command).toBe(process.execPath)
+      expect(command.options.shell).toBeFalsy()
+      const stdin = command.options.stdin
       const piped = Stream.isStream(stdin)
         ? Array.from(yield* Stream.runCollect(stdin), (chunk) => decoder.decode(chunk)).join("").trimEnd()
         : undefined
       const environment = CommandLine.env(command)?.["HOST_CONTRACT_ENV"]
-      const printf = command._tag === "StandardCommand" && command.command === "printf"
-        ? command.args.join(" ")
-        : undefined
-      const text = piped ?? environment ?? printf ?? ""
+      const text = piped ?? environment ?? command.args[2] ?? ""
       const stdout = text === "" ? Stream.empty : Stream.fromArray([encoder.encode(text)])
       return makeHandle({
         pid: ProcessId(1),

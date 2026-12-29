@@ -63,8 +63,9 @@ export interface PathSuccess {
 /**
  * Successful `ChildProcessSpawner` contract options.
  *
- * Defaults are POSIX commands suitable for Node and Bun. In-process browser
- * doubles can provide their own scripted commands and expected output.
+ * Default probes launch the current Node or Bun executable. They run without
+ * a shell or external utilities. In-process doubles can supply scripted
+ * commands and expected output.
  *
  * There is no timeout case: a wall-clock budget is `Effect.timeout` around any
  * effect, not a per-spawn option, so there is nothing host-specific left to
@@ -231,10 +232,33 @@ const unsupportedChildProcess = (operation: "string" | "stream", code: string) =
       : assertFailure(spawner.string(unsupported), code)
   })
 
-/** The default stdin probe: echo back one line read from the child's stdin. */
+// The executable is an absolute path, so none of the default probes
+// depend on a shell or on the host's PATH.
+const printCommand = (text: string) =>
+  ChildProcess.make(process.execPath, ["-e", "process.stdout.write(process.argv.at(-1))", text])
+
+// Resolve symlinks before comparing directories. On macOS the OS temp
+// directory can be reached through both /var and /private/var.
+const optionsCommand = ChildProcess.make(
+  process.execPath,
+  [
+    "-e",
+    `const { realpathSync } = require("node:fs")
+     if (realpathSync(".") !== realpathSync(process.argv.at(-1))) throw Error("unexpected cwd")
+     process.stdout.write(process.env.HOST_CONTRACT_ENV)`,
+    tmpdir()
+  ],
+  { cwd: tmpdir(), env: { HOST_CONTRACT_ENV: "env" }, extendEnv: true }
+)
+
+/** Read exactly one line, even when the stream delivers it in chunks. */
 const defaultStdinCommand = ChildProcess.make(
-  "/bin/sh",
-  ["-c", `read host_contract_input; printf '%s' "$host_contract_input"`],
+  process.execPath,
+  [
+    "-e",
+    `const lines = require("node:readline").createInterface({ input: process.stdin })
+     lines.once("line", line => { process.stdout.write(line); lines.close() })`
+  ],
   { stdin: Stream.fromArray([new TextEncoder().encode("stdin\n")]) }
 )
 
@@ -322,7 +346,7 @@ export const runHostContract = (
           ? unsupportedChildProcess("string", childProcessCap.code)
           : Effect.gen(function*() {
             const spawner = yield* ChildProcessSpawner
-            const command = childProcessCap.execCommand ?? ChildProcess.make("printf", ["host-contract"])
+            const command = childProcessCap.execCommand ?? printCommand("host-contract")
             expect(yield* spawner.string(command)).toBe(childProcessCap.expectedStdout ?? "host-contract")
             expect(yield* spawner.exitCode(command)).toBe(0)
           }),
@@ -337,7 +361,7 @@ export const runHostContract = (
             const spawner = yield* ChildProcessSpawner
             const output = yield* Stream.mkString(
               spawner.streamString(
-                childProcessCap.streamCommand ?? ChildProcess.make("printf", ["host-contract-stream"])
+                childProcessCap.streamCommand ?? printCommand("host-contract-stream")
               )
             )
             expect(output).toContain(childProcessCap.expectedStreamText ?? "host-contract-stream")
@@ -351,14 +375,7 @@ export const runHostContract = (
           ? unsupportedChildProcess("string", childProcessCap.code)
           : Effect.gen(function*() {
             const spawner = yield* ChildProcessSpawner
-            const output = yield* spawner.string(
-              childProcessCap.optionsCommand ??
-                ChildProcess.make("/bin/sh", ["-c", `printf '%s' "$HOST_CONTRACT_ENV"`], {
-                  cwd: tmpdir(),
-                  env: { HOST_CONTRACT_ENV: "env" },
-                  extendEnv: true
-                })
-            )
+            const output = yield* spawner.string(childProcessCap.optionsCommand ?? optionsCommand)
             expect(output).toBe(childProcessCap.expectedOptionsStdout ?? "env")
           }),
         layer
@@ -387,7 +404,8 @@ export const runHostContract = (
           : Effect.gen(function*() {
             const spawner = yield* ChildProcessSpawner
             const fiber = yield* spawner.streamString(
-              childProcessCap.interruptCommand ?? ChildProcess.make("sleep", ["10"])
+              childProcessCap.interruptCommand ??
+                ChildProcess.make(process.execPath, ["-e", "setTimeout(() => {}, 10000)"])
             ).pipe(
               Stream.concat(Stream.never),
               Stream.runDrain,
