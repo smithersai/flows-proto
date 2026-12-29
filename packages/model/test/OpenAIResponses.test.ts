@@ -1,23 +1,10 @@
 import { Effect, Schema } from "effect"
-import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import * as CanonicalJson from "../src/CanonicalJson.ts"
 import * as Events from "../src/ModelEvent.ts"
 import * as Request from "../src/ModelRequest.ts"
 import * as OpenAIResponses from "../src/OpenAIResponses.ts"
-
-const fixture = (name: string): ReadonlyArray<{ readonly event?: string; readonly data: string }> => {
-  const source = readFileSync(new URL(`./fixtures/openai/${name}`, import.meta.url), "utf8")
-  // Deliberately split this read at irregular boundaries before rebuilding SSE frames.
-  const chunks = [source.slice(0, 17), source.slice(17, 61), source.slice(61)]
-  const frames: Array<{ readonly event?: string; readonly data: string }> = []
-  for (const block of chunks.join("").trim().split("\n\n")) {
-    const event = block.split("\n").find((line) => line.startsWith("event: "))?.slice(7)
-    const data = block.split("\n").find((line) => line.startsWith("data: "))?.slice(6)
-    if (data !== undefined) frames.push(event !== undefined ? { event, data } : { data })
-  }
-  return frames
-}
+import { recordedSse } from "./RecordedSse.ts"
 
 const streamRequest = Request.ModelRequest.make({
   modelId: "gpt-5.4",
@@ -38,17 +25,8 @@ const step = (
 const body = (modelRequest: Request.ModelRequest, native = true): OpenAIResponses.Body =>
   Effect.runSync(OpenAIResponses.protocol.body.from(modelRequest, { native }))
 
-const replay = (name: string) => {
-  let state = OpenAIResponses.protocol.stream.initial(streamRequest)
-  const events: Array<Events.ModelEvent> = []
-  for (const frame of fixture(name)) {
-    const [next, emitted] = step(state, frame.data)
-    state = next
-    events.push(...emitted)
-  }
-  events.push(...(OpenAIResponses.protocol.stream.onHalt?.(state) ?? []))
-  return events
-}
+const replay = async (name: string) =>
+  replayData(await recordedSse(new URL(`./fixtures/openai/${name}`, import.meta.url)), true)
 
 const replayData = (data: ReadonlyArray<string>, finalize = false): ReadonlyArray<Events.ModelEvent> => {
   let state = OpenAIResponses.protocol.stream.initial(streamRequest)
@@ -94,8 +72,8 @@ const request = (modelId = "gpt-5.4"): Request.ModelRequest =>
   })
 
 describe("OpenAIResponses", () => {
-  it("replays text and settles exactly once", () => {
-    expect(replay("text.sse")).toEqual([
+  it("replays text and settles exactly once", async () => {
+    expect(await replay("text.sse")).toEqual([
       { type: "text-start", id: "msg_1" },
       { type: "text-delta", id: "msg_1", text: "Hello" },
       { type: "text-delta", id: "msg_1", text: " world" },
@@ -104,8 +82,8 @@ describe("OpenAIResponses", () => {
     ])
   })
 
-  it("replays fragmented function arguments", () => {
-    expect(replay("tool-call.sse")).toEqual([
+  it("replays fragmented function arguments", async () => {
+    expect(await replay("tool-call.sse")).toEqual([
       { type: "tool-call-start", id: "call_lookup", name: "lookup" },
       { type: "tool-call-delta", id: "call_lookup", arguments: "{\"query\":" },
       { type: "tool-call-delta", id: "call_lookup", arguments: "\"flows\"}" },
@@ -114,8 +92,8 @@ describe("OpenAIResponses", () => {
     ])
   })
 
-  it("maps reasoning and completed usage", () => {
-    expect(replay("usage.sse")).toEqual([
+  it("maps reasoning and completed usage", async () => {
+    expect(await replay("usage.sse")).toEqual([
       { type: "thinking-start", id: "rs_1", signature: "rs_1" },
       { type: "thinking-delta", id: "rs_1", text: "I should count." },
       { type: "thinking-end", id: "rs_1" },
@@ -124,8 +102,8 @@ describe("OpenAIResponses", () => {
     ])
   })
 
-  it("replays a reasoning item reference before a combined function-call continuation", () => {
-    const events = replay("reasoning-tool-call.sse")
+  it("replays a reasoning item reference before a combined function-call continuation", async () => {
+    const events = await replay("reasoning-tool-call.sse")
     expect(events).toEqual([
       { type: "tool-call-start", id: "call_combined", name: "read_file" },
       { type: "tool-call-delta", id: "call_combined", arguments: "{\"path\":\"README.md\"}" },
@@ -168,8 +146,8 @@ describe("OpenAIResponses", () => {
     ])
   })
 
-  it("flushes an interrupted tool call without a settle", () => {
-    const events = replay("abort-mid-stream.sse")
+  it("flushes an interrupted tool call without a settle", async () => {
+    const events = await replay("abort-mid-stream.sse")
     expect(events).toEqual([
       { type: "tool-call-start", id: "call_abort", name: "write" },
       { type: "tool-call-delta", id: "call_abort", arguments: "{\"path\":" },

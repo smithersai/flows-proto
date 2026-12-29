@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect"
-import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import * as Events from "../src/ModelEvent.ts"
 import * as Request from "../src/ModelRequest.ts"
@@ -12,15 +11,9 @@ const streamRequest = Request.ModelRequest.make({
   tools: [],
   params: Request.GenerationParams.make()
 })
+import { recordedSse } from "./RecordedSse.ts"
 
-const fixture = (name: string): ReadonlyArray<string> =>
-  readFileSync(new URL(`./fixtures/openai-chat/${name}`, import.meta.url), "utf8")
-    .trim()
-    .split("\n\n")
-    .flatMap((block) => {
-      const data = block.split("\n").find((line) => line.startsWith("data: "))?.slice(6)
-      return data === undefined || data === "" || data === "[DONE]" ? [] : [data]
-    })
+const fixture = (name: string) => recordedSse(new URL(`./fixtures/openai-chat/${name}`, import.meta.url))
 
 const step = (
   state: ReturnType<typeof OpenAIChatCompletions.protocol.stream.initial>,
@@ -138,8 +131,8 @@ describe("OpenAIChatCompletions.protocol.stream", () => {
     ])
   })
 
-  it("replays a recorded Gemini text completion and settles once", () => {
-    expect(replayData(fixture("text.sse"))).toEqual([
+  it("replays a recorded Gemini text completion and settles once", async () => {
+    expect(replayData(await fixture("text.sse"))).toEqual([
       { type: "text-start", id: "text-0" },
       { type: "text-delta", id: "text-0", text: "ok" },
       { type: "text-end", id: "text-0" },
@@ -148,8 +141,8 @@ describe("OpenAIChatCompletions.protocol.stream", () => {
     ])
   })
 
-  it("replays a recorded Gemini tool call whose stop finish reason follows the streamed call", () => {
-    expect(replayData(fixture("tool-call.sse"))).toEqual([
+  it("replays a recorded Gemini tool call whose stop finish reason follows the streamed call", async () => {
+    expect(replayData(await fixture("tool-call.sse"))).toEqual([
       { type: "tool-call-start", id: "call_457349", name: "get_weather" },
       { type: "tool-call-delta", id: "call_457349", arguments: "{\"city\":\"Paris\"}" },
       { type: "tool-call-end", id: "call_457349", arguments: "{\"city\":\"Paris\"}" },
@@ -187,8 +180,8 @@ describe("OpenAIChatCompletions.protocol.stream", () => {
       .toThrow(/without a name/)
   })
 
-  it("separates recorded parallel Gemini tool calls that omit indexes", () => {
-    expect(replayData(fixture("parallel-tool-calls.sse"))).toEqual([
+  it("separates recorded parallel Gemini tool calls that omit indexes", async () => {
+    expect(replayData(await fixture("parallel-tool-calls.sse"))).toEqual([
       { type: "tool-call-start", id: "call_365409", name: "get_weather" },
       { type: "tool-call-delta", id: "call_365409", arguments: "{\"city\":\"Paris\"}" },
       { type: "tool-call-start", id: "call_365410", name: "get_weather" },

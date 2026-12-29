@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect"
-import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import * as AnthropicMessages from "../src/AnthropicMessages.ts"
 import * as CanonicalJson from "../src/CanonicalJson.ts"
@@ -15,30 +14,7 @@ import {
   ToolDefinition,
   ToolResultPart
 } from "../src/ModelRequest.ts"
-
-const fixture = (name: string): string =>
-  readFileSync(new URL(`fixtures/anthropic/${name}.sse`, import.meta.url), "utf8")
-
-const frames = (source: string): ReadonlyArray<{ readonly event?: string; readonly data: string }> =>
-  source
-    .trim()
-    .split(/\r?\n\r?\n/)
-    .map((record) => {
-      const event = record
-        .split(/\r?\n/)
-        .find((line) => line.startsWith("event:"))
-        ?.slice("event:".length)
-        .trim()
-      const data = record
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice("data:".length).trimStart())
-        .join("\n")
-      return {
-        ...(event === undefined ? {} : { event }),
-        data
-      }
-    })
+import { recordedSse } from "./RecordedSse.ts"
 
 const streamRequest = ModelRequest.make({
   modelId: "claude-sonnet-4-5",
@@ -82,17 +58,8 @@ const replayError = (data: ReadonlyArray<string>): ModelError => {
   return Effect.runSync(AnthropicMessages.protocol.stream.step(state, event).pipe(Effect.flip))
 }
 
-const run = (name: string, finalize = false) => {
-  let state = AnthropicMessages.protocol.stream.initial(streamRequest)
-  const events: Array<ModelEvent> = []
-  for (const frame of frames(fixture(name))) {
-    const [next, emitted] = step(state, frame.data)
-    state = next
-    events.push(...emitted)
-  }
-  if (finalize) events.push(...(AnthropicMessages.protocol.stream.onHalt?.(state) ?? []))
-  return events
-}
+const run = async (name: string, finalize = false) =>
+  replay(await recordedSse(new URL(`./fixtures/anthropic/${name}.sse`, import.meta.url)), finalize)
 
 const tool = (
   name: string,
@@ -156,8 +123,8 @@ const activatedRequest = (
 }
 
 describe("AnthropicMessages streaming", () => {
-  it("parses text and settles exactly once", () => {
-    const events = run("text")
+  it("parses text and settles exactly once", async () => {
+    const events = await run("text")
     expect(events).toEqual([
       { type: "text-start", id: "text-0" },
       { type: "text-delta", id: "text-0", text: "Hello" },
@@ -173,8 +140,8 @@ describe("AnthropicMessages streaming", () => {
     })
   })
 
-  it("accumulates fragmented tool arguments", () => {
-    const events = run("tool-call")
+  it("accumulates fragmented tool arguments", async () => {
+    const events = await run("tool-call")
     expect(events).toEqual([
       { type: "tool-call-start", id: "toolu_01", name: "weather" },
       { type: "tool-call-delta", id: "toolu_01", arguments: "{\"city\":" },
@@ -220,8 +187,8 @@ describe("AnthropicMessages streaming", () => {
     ])
   })
 
-  it("merges Anthropic's cache-aware usage reports", () => {
-    const events = run("usage")
+  it("merges Anthropic's cache-aware usage reports", async () => {
+    const events = await run("usage")
     expect(events).toEqual([
       {
         type: "usage",
@@ -243,8 +210,8 @@ describe("AnthropicMessages streaming", () => {
     })
   })
 
-  it("flushes an open tool call without settling an interrupted stream", () => {
-    const events = run("abort-mid-stream", true)
+  it("flushes an open tool call without settling an interrupted stream", async () => {
+    const events = await run("abort-mid-stream", true)
     expect(events).toEqual([
       { type: "tool-call-start", id: "toolu_abort", name: "lookup" },
       { type: "tool-call-delta", id: "toolu_abort", arguments: "{\"query\":\"par" },

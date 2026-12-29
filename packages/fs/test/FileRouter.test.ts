@@ -46,7 +46,7 @@ describe("FileRouter", () => {
     const result = await scan()
     const review = result.routes.find((route) => route.name === "review")
 
-    expect(Option.getOrUndefined(review?.ui ?? Option.none())).toMatch(/review\/ui\.tsx$/)
+    expect(Option.getOrUndefined(review?.ui ?? Option.none())).toBe(join(root, "review", "ui.tsx"))
     expect(result.routes.some((route) => basename(route.sourcePath) === "ui.tsx")).toBe(false)
     expect(result.routes.some((route) => basename(route.sourcePath) === "flow.test.ts")).toBe(false)
   })
