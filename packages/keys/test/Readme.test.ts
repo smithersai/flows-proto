@@ -23,7 +23,7 @@ describe("README", () => {
     const installed = [...readme.matchAll(/^pnpm add (.+)$/gm)]
       .flatMap((match) => (match[1] ?? "").split(" "))
     const imported = new Set(
-      [...readme.matchAll(/^```ts\n([\s\S]*?)^```$/gm)]
+      [...readme.matchAll(/^```ts\r?\n([\s\S]*?)^```$/gm)]
         .flatMap((block) => [...(block[1] ?? "").matchAll(/ from "([^"]+)"/g)])
         .map((match) => packageOf(match[1] ?? ""))
     )
