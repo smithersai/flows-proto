@@ -18,7 +18,7 @@ import { Effect, Layer } from "effect"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { describe, expect, it } from "vitest"
 import * as Bash from "../src/Bash.ts"
 import * as Checkpoints from "../src/Checkpoints.ts"
@@ -37,11 +37,13 @@ const relativePathsAvailable = (): boolean => {
 }
 
 /** A repository holding one file, at one commit. */
-const repository = (): string => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "flows-checkpoint-")))
+const repository = (prefix = "flows-checkpoint-"): string => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   writeFileSync(join(root, "mod.py"), "value = 'pristine'\n")
   writeFileSync(join(root, "probe.sh"), "#!/bin/bash\ncat mod.py\n", { mode: 0o755 })
   git(root, ["init", "-q"])
+  // Assert the bytes of the committed tree regardless of host Git settings.
+  git(root, ["config", "--local", "core.autocrlf", "false"])
   git(root, ["config", "user.email", "rig@localhost"])
   git(root, ["config", "user.name", "rig"])
   git(root, ["add", "-A"])
@@ -66,7 +68,13 @@ const mounted = (root: string): Container.Container =>
         file: request.file,
         args: [
           "-c",
-          `cd ${(request.cwd ?? "/testbed").replace(/^\/testbed/, root)} && ${request.args.slice(1).join(" ")}`
+          // Pass the mount as an argument so spaces and shell punctuation
+          // in the host's temporary directory survive the container mapping.
+          `cd -- "$1" && shift && exec "$@"`,
+          "mounted",
+          (request.cwd ?? "/testbed").replace(/^\/testbed/, () => root.split(sep).join("/")),
+          request.file,
+          ...request.args
         ]
       })
   })
@@ -364,7 +372,7 @@ describe("Checkpoints over a real repository", () => {
   }, 60_000)
 
   it("runs a real command against the pinned tree, through the container's own path", async () => {
-    const root = repository()
+    const root = repository("flows checkpoint-")
     git(root, ["update-ref", TestRunner.captureBase, "HEAD"])
     writeFileSync(join(root, "mod.py"), "value = 'fixed'\n")
 

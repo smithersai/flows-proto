@@ -124,9 +124,13 @@ const candidates = (
 ): Effect.Effect<ReadonlyArray<string>> =>
   Effect.gen(function*() {
     if (walked.explicitFile) return walked.files
-    const included = walked.files.filter((file) =>
-      Contract.includedByGlobs(globs, path.relative(root, file), path.basename(file))
-    )
+    const included = walked.files.filter((file) => {
+      // Glob syntax uses "/" on every host. Preserve the original path for
+      // I/O and results, including literal backslashes in POSIX filenames.
+      const relative = path.relative(root, file)
+      const candidate = path.sep === "/" ? relative : relative.replaceAll(path.sep, "/")
+      return Contract.includedByGlobs(globs, candidate, path.basename(file))
+    })
     const links = yield* symbolicLinks(fileSystem, included)
     return included.filter((_, index) => links[index] !== true)
   })

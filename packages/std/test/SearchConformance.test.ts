@@ -1,12 +1,12 @@
-import { NodeFileSystem, NodeServices } from "@effect/platform-node"
+import { NodeFileSystem, NodePath, NodeServices } from "@effect/platform-node"
 import * as ChildProcessSpawner from "@smthrs/kernel/ChildProcessSpawner"
-import { Cause, Effect, Exit, Layer, Sink, Stream } from "effect"
+import { Cause, Effect, Exit, FileSystem, Layer, Sink, Stream } from "effect"
 import * as Path from "effect/Path"
 import type * as ChildProcess from "effect/unstable/process/ChildProcess"
 import { ExitCode, makeHandle, ProcessId } from "effect/unstable/process/ChildProcessSpawner"
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, win32 } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import * as Glob from "../src/Glob.ts"
 import * as Grep from "../src/Grep.ts"
@@ -518,6 +518,34 @@ for (const [peer, implementation] of peers) {
     })
   })
 }
+
+it("matches slash globs on Windows and returns native paths for files and grep results", async () => {
+  const windowsRoot = "C:\\project\\src"
+  const host = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fs) => {
+      // Back Windows service requests with the same test files on any host.
+      const local = (file: string) => join(root, "src", ...win32.relative(windowsRoot, file).split("\\"))
+      return FileSystem.makeNoop({
+        stat: (file) => fs.stat(local(file)),
+        readDirectory: (file) => fs.readDirectory(local(file)),
+        readLink: (file) => fs.readLink(local(file)),
+        readFile: (file) => fs.readFile(local(file))
+      })
+    })
+  ).pipe(Layer.provide(NodeFileSystem.layer))
+  const search = PortableSearch.layer.pipe(Layer.provide(Layer.merge(host, NodePath.layerWin32)))
+  const files = await Effect.runPromise(Effect.provide(
+    Glob.run({ root: windowsRoot, pattern: "nested/*.ts" }),
+    search
+  ))
+  expect(files.paths).toEqual(["C:\\project\\src\\nested\\b.ts", "C:\\project\\src\\nested\\excluded.ts"])
+  const result = await Effect.runPromise(Effect.provide(
+    Grep.run({ root: windowsRoot, pattern: "needle", globs: ["nested/*.ts", "!nested/excluded.ts"] }),
+    search
+  ))
+  expect(result.matches.map((match) => match.file)).toEqual(["C:\\project\\src\\nested\\b.ts"])
+})
 
 it("the in-process peer answers without an rg process service", async () => {
   const result = await Effect.runPromise(Effect.provide(
