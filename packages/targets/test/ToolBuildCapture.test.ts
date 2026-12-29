@@ -196,7 +196,8 @@ describe("a final-component swap", () => {
   /**
    * The regression: the same window let a symbolic link replace a plain file,
    * and `Fs.readFile` followed it out of the workspace. The open now carries
-   * `O_NOFOLLOW`, so the kernel refuses the final component itself.
+   * `O_NOFOLLOW` where supported. On Windows the descriptor must instead
+   * disagree with the identity recorded during the listing, before any read.
    */
   it("refuses a symbolic link swapped in after the listing", async () => {
     await Fs.writeFile(NodePath.join(outside, "secret.txt"), "not ours", "utf8")
@@ -205,10 +206,19 @@ describe("a final-component swap", () => {
     await Fs.symlink(NodePath.join(outside, "secret.txt"), at("out", "a.txt"))
     const decoy = await Fs.lstat(at("decoy.txt"))
 
+    let reads = 0
     await expect(measureOutput(root, ".", "out", {
       io: seam({
-        // Both the listing and the fresh stat are told it is a plain file, so
-        // nothing but the open itself can refuse it.
+        openFile: async (path) => {
+          const file = await defaultCaptureIo.openFile(path)
+          return {
+            ...file,
+            read: async () => {
+              reads += 1
+              throw new Error("an unverified file was read")
+            }
+          }
+        },
         lstat: (path) => path === at("out", "a.txt") ? Promise.resolve(decoy) : defaultCaptureIo.lstat(path),
         readdir: async (path) =>
           (await defaultCaptureIo.readdir(path)).map((entry) =>
@@ -223,8 +233,9 @@ describe("a final-component swap", () => {
           )
       })
     })).rejects.toMatchObject({
-      message: expect.stringContaining("could not be opened")
+      message: expect.stringContaining(posixOnly ? "could not be opened" : "was replaced while it was being captured")
     })
+    expect(reads).toBe(0)
   })
 
   it("rejects a non-regular descriptor on every host", async () => {
@@ -378,21 +389,37 @@ describe("a traversed directory swap", () => {
     })
   })
 
-  it("refuses a directory that disappeared after its entries were read", async () => {
-    await write("out/nested/a.txt", "a")
-
-    await expect(measureOutput(root, ".", "out", {
-      io: seam({
-        openFile: async (path) => {
-          const handle = await defaultCaptureIo.openFile(path)
-          await Fs.rename(at("out", "nested"), at("moved"))
-          return handle
-        }
+  it.each(posixOnly ? ["resolution", "rename"] : ["resolution"])(
+    "refuses a directory that disappears after its entries are read (%s)",
+    async (change) => {
+      await write("out/nested/a.txt", "a")
+      const directory = at("out", "nested")
+      let opened = false
+      await expect(measureOutput(root, ".", "out", {
+        io: seam({
+          // Avoid renaming an open file's parent on hosts that lock it.
+          realpath: (path) =>
+            defaultCaptureIo.realpath(opened && change === "resolution" && path === directory ? at("missing") : path),
+          openFile: async (path) => {
+            const handle = await defaultCaptureIo.openFile(path)
+            opened = true
+            if (change === "rename") {
+              try {
+                await Fs.rename(directory, at("moved"))
+              } catch (cause) {
+                await handle.close()
+                throw cause
+              }
+            }
+            return handle
+          }
+        })
+      })).rejects.toMatchObject({
+        message: expect.stringContaining("was replaced while it was being captured")
       })
-    })).rejects.toMatchObject({
-      message: expect.stringContaining("was replaced while it was being captured")
-    })
-  })
+      expect(opened).toBe(true)
+    }
+  )
 
   /**
    * The regression: the listing was the one I/O step between the two identity

@@ -263,26 +263,39 @@ describe("SafeFs.digestFile", () => {
       .rejects.toThrow(/was replaced while it was being opened/)
   })
 
-  it("re-confines the opened file when its parent is replaced after open", async () => {
-    await write("src/a.ts", "inside\n")
-    await Fs.writeFile(NodePath.join(outside, "a.ts"), "outside\n", "utf8")
-    let swapped = false
-    const io: SafeFs.Io = {
-      ...SafeFs.defaultIo,
-      open: async (path) => {
-        const handle = await SafeFs.defaultIo.open(path)
-        if (!swapped) {
-          swapped = true
-          await Fs.rename(at("src"), at("parked"))
-          await Fs.symlink(outside, at("src"))
+  // Windows locks the parent of an open file. Feed the same changed
+  // resolution through the I/O seam everywhere and also rename on POSIX.
+  it.each(posixOnly ? ["resolution", "rename"] : ["resolution"])(
+    "re-confines an opened file after its parent changes (%s)",
+    async (change) => {
+      await write("src/a.ts", "inside\n")
+      const other = NodePath.join(outside, "a.ts")
+      await Fs.writeFile(other, "outside\n", "utf8")
+      let opened = false
+      const io: SafeFs.Io = {
+        ...SafeFs.defaultIo,
+        realpath: (path) => SafeFs.defaultIo.realpath(opened && change === "resolution" ? other : path),
+        open: async (path) => {
+          const handle = await SafeFs.defaultIo.open(path)
+          opened = true
+          if (change === "rename") {
+            try {
+              await Fs.rename(at("src"), at("parked"))
+              await Fs.symlink(outside, at("src"))
+            } catch (cause) {
+              await handle.close()
+              throw cause
+            }
+          }
+          return handle
         }
-        return handle
       }
-    }
 
-    await expect(SafeFs.digestFile(at("src/a.ts"), { root: await canonical(), io, what: "declared input" }))
-      .rejects.toThrow(/left the workspace while it was being opened/)
-  })
+      await expect(SafeFs.digestFile(at("src/a.ts"), { root: await canonical(), io, what: "declared input" }))
+        .rejects.toThrow(/left the workspace while it was being opened/)
+      expect(opened).toBe(true)
+    }
+  )
 })
 
 describe("SafeFs.readText", () => {

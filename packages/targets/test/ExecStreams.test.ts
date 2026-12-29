@@ -10,6 +10,7 @@
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import { spawnSync } from "node:child_process"
 import * as Fs from "node:fs/promises"
 import * as Os from "node:os"
 import * as NodePath from "node:path"
@@ -78,7 +79,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await Fs.rm(root, { recursive: true, force: true })
+  // Windows may keep the working directory locked until a killed child exits.
+  await Fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 })
 })
 
 describe("stream decoding", () => {
@@ -203,12 +205,22 @@ describe("exit reporting", () => {
    * so a tool the kernel killed was indistinguishable from one that failed to
    * spawn, and a payload that expected -1 would have called it a success.
    */
-  it("names the signal that killed the tool", async () => {
-    const error = await failed(payload(
-      "process.kill(process.pid, 'SIGKILL'); setTimeout(() => {}, 5000)"
-    ))
-
-    expect(error.stderr).toContain("terminated by SIGKILL")
+  it("preserves the host's exit report for a killed tool", async () => {
+    const program = "process.kill(process.pid, 'SIGKILL'); setTimeout(() => {}, 5000)"
+    const error = await failed(payload(program))
+    if (process.platform === "win32") {
+      // A Windows child terminating itself yields a numeric exit status.
+      // Compare against Node directly so the wrapper cannot invent a signal.
+      const native = spawnSync(process.execPath, ["-e", program], { encoding: "utf8", timeout: 10_000 })
+      expect(native.error).toBeUndefined()
+      expect(native.signal).toBeNull()
+      expect(native.status).toBeGreaterThan(0)
+      expect(error.exitCode).toBe(native.status)
+      expect(error.stderr).toBe(native.stderr)
+    } else {
+      expect(error.exitCode).toBe(-1)
+      expect(error.stderr).toContain("terminated by SIGKILL")
+    }
   })
 
   /**
@@ -224,7 +236,8 @@ describe("exit reporting", () => {
     try {
       const exit = await Effect.runPromiseExit(Exec.run({ workspaceRoot: root }, {
         cwd: ".",
-        argv: ["smthrs-no-such-executable"],
+        // A PATH search can return EACCES when a directory belongs to another user.
+        argv: [NodePath.join(root, "smthrs-no-such-executable")],
         env: {},
         secrets: [],
         expectedExitCodes: [0],
