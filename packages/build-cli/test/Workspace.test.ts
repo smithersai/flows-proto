@@ -381,10 +381,13 @@ describe("ensureGitignored", () => {
 
   it("preserves the permission bits of an existing file", async () => {
     await write(".gitignore", "/dist/\n")
-    await Fs.chmod(NodePath.join(root, ".gitignore"), 0o640)
+    const path = NodePath.join(root, ".gitignore")
+    await Fs.chmod(path, 0o640)
+    // Windows represents writability without distinct owner and group bits.
+    const originalMode = (await Fs.lstat(path)).mode & 0o777
+    if (process.platform !== "win32") expect(originalMode).toBe(0o640)
     await ensureGitignored(root, ".flows")
-    const stats = await Fs.lstat(NodePath.join(root, ".gitignore"))
-    expect(stats.mode & 0o777).toBe(0o640)
+    expect((await Fs.lstat(path)).mode & 0o777).toBe(originalMode)
     expect(await read(".gitignore")).toBe("/dist/\n/.flows/\n")
   })
 
@@ -449,12 +452,31 @@ describe("ensureGitignored", () => {
     expect(await Fs.readFile(original, "utf8")).toBe("/dist/\n")
   })
 
-  /**
-   * Read-modify-write with no compare-and-swap: the last rename wins. Because
-   * every writer derives the same contents from the same base, the loser's
-   * result is byte-identical to the winner's, and publication is atomic, so no
-   * reader can ever observe a partial or interleaved file.
-   */
+  it("keeps distinct concurrent cache entries and adds each once", async () => {
+    await write(".gitignore", "/dist/\n")
+    const entries = ["cache/a", "cache/b", "cache[1]"]
+    const requests = [...entries, ...entries].map((name, i) =>
+      ensureGitignored(i % 2 === 0 ? root : root + NodePath.sep + ".", name)
+    )
+    await Promise.all(requests)
+    expect((await read(".gitignore")).trimEnd().split("\n").sort()).toEqual(
+      ["/dist/", "/cache/a/", "/cache/b/", "/cache\\[1\\]/"].sort()
+    )
+  })
+
+  it("lets the next queued update run after an oversized write fails", async () => {
+    // Only /x/ and its newline fit. A failed writer must leave the file intact.
+    const prefix = "#".repeat(maximumGitignoreBytes - 5) + "\n"
+    await write(".gitignore", prefix)
+    const tooBig = ensureGitignored(root, "too-long")
+    const fits = ensureGitignored(root, "x")
+    await Promise.all([
+      expect(tooBig).rejects.toThrow(/generated contents exceed/),
+      expect(fits).resolves.toBeUndefined()
+    ])
+    expect(await read(".gitignore")).toBe(prefix + "/x/\n")
+  })
+
   it("never publishes a partial file under concurrent invocation", async () => {
     await write(".gitignore", "/dist/\n")
     const reads: Array<Promise<string>> = []

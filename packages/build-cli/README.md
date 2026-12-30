@@ -41,6 +41,11 @@ value, an absolute path, and any `..` segment fail the command.
 When the declaration sets `gitignored: true`, the command first ensures the
 root `.gitignore` carries an entry for the directory, creating the file when it
 is absent and leaving it alone when an equivalent entry is already there.
+Within a single CLI process, updates for the same resolved workspace run in
+sequence. Each update reads the file again, so concurrent requests for
+different cache directories preserve each other's entries. Separate
+processes can still overwrite one another's edits.
+
 If opening an existing `.gitignore` fails, the command reports the read
 error and preserves the file. A denied read of `BUILD.ts` also stops the
 command. Check read access for the account running the build before

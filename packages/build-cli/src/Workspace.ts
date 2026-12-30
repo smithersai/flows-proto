@@ -680,6 +680,8 @@ const readGitignore = async (path: string): Promise<string | undefined> => {
   return text
 }
 
+const pendingGitignoreWrites = new Map<string, Promise<void>>()
+
 /**
  * Ensures the root `.gitignore` ignores the resolved cache directory.
  *
@@ -697,15 +699,12 @@ const readGitignore = async (path: string): Promise<string | undefined> => {
  *
  * ## Boundary
  *
- * This is read-modify-write with no compare-and-swap: the filesystem offers no
- * portable way to publish a file only if it still holds the bytes that were
- * read. Two processes racing here both read the same file and both publish a
- * whole, valid file, and the last rename wins. Because every writer derives
- * the same contents from the same base, the loser's result is byte-identical
- * to the winner's; a reader can never observe a partial or interleaved file.
- * An unrelated edit that lands between this read and this write is the case
- * that would be lost, which is why the write only ever happens when the entry
- * is genuinely absent.
+ * Within this process, callers for the same resolved root take turns reading
+ * and publishing so one cache entry cannot overwrite another. Different
+ * roots can proceed independently. Each writer reports its own failure.
+ *
+ * The rename publishes a complete file. It provides no compare-and-swap
+ * against edits by another process between our read and our rename.
  *
  * @category discovery
  * @since 0.1.0
@@ -717,6 +716,18 @@ export const ensureGitignored = async (
 ): Promise<void> => {
   const normalized = Config.normalizeCacheDirectory(cacheDirectory)
   const absolute = NodePath.resolve(root)
+  const update = () => appendGitignoreEntry(absolute, normalized)
+  const previous = pendingGitignoreWrites.get(absolute)
+  const current = previous === undefined ? update() : previous.then(update, update)
+  pendingGitignoreWrites.set(absolute, current)
+  try {
+    await current
+  } finally {
+    if (pendingGitignoreWrites.get(absolute) === current) pendingGitignoreWrites.delete(absolute)
+  }
+}
+
+const appendGitignoreEntry = async (absolute: string, normalized: string): Promise<void> => {
   const text = await readGitignore(NodePath.join(absolute, ".gitignore"))
   const entry = `/${normalized.replace(/([*?[\]\\])/g, "\\$1")}/`
   const forms = [...gitignoreForms(normalized), entry]
