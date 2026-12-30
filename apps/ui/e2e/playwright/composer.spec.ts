@@ -5,6 +5,20 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId("composer-input")).toBeEnabled()
 })
 
+test("slash command names load the IBM Plex Mono semibold face", async ({ page }) => {
+  await page.getByTestId("composer-input").press("/")
+  const name = page.getByRole("listbox", { name: "Slash commands" }).locator(".slash-menu-name").first()
+  await expect(name).toBeVisible()
+
+  // Computed weight stays 600 even when the browser substitutes the 500 face.
+  const faces = await name.evaluate(async (label) => {
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(label)
+    const loaded = await document.fonts.load(`${fontWeight} ${fontSize} ${fontFamily}`, label.textContent ?? "")
+    return loaded.map(({ family, weight }) => ({ family, weight }))
+  })
+  expect(faces).toContainEqual({ family: "IBM Plex Mono", weight: "600" })
+})
+
 test("arrow keys keep the active slash command visible and typing focus in the editor", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 400 })
   const input = page.getByTestId("composer-input")
