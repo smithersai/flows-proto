@@ -6,10 +6,11 @@
  */
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { stripTypeScriptTypes } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { defaultDirs } from "../src/app.ts"
 import { discover, render, renderAll, renderUi, resolveLayer, RouterError, writeRoutes } from "../src/router.ts"
 
@@ -95,17 +96,25 @@ describe("discover", () => {
     expect(discover({ root, dirs }).layout).toBeUndefined()
   })
 
-  it("ignores node_modules and build output", () => {
+  it("ignores dependency and output directories even inside routed trees, matching whole names", () => {
     const root = appTree({
       ...layers,
       "app/page.tsx": "export default () => null\n",
       "node_modules/pkg/app/panes/fake.tsx": "export const Pane = {}\n",
       "dist/app/page.tsx": "export default () => null\n",
-      ".wrangler/app/panes/tmp.tsx": "export const Pane = {}\n"
+      ".wrangler/app/panes/tmp.tsx": "export const Pane = {}\n",
+      // These would be routes if the walk descended into the ignored directories.
+      "app/docs/node_modules/pkg/page.tsx": "",
+      "app/docs/.wrangler/page.tsx": "",
+      "app/docs/.flows/page.tsx": "",
+      "app/docs/.smithers/page.tsx": "",
+      "flows/build/dist/flow.ts": "",
+      "flows/build/dist-tools/flow.ts": ""
     })
     const routes = discover({ root, dirs })
     expect(routes.panes).toEqual([])
     expect(routes.pages).toEqual([{ route: "/", file: "app/page.tsx" }])
+    expect(routes.flows.map((flow) => flow.id)).toEqual(["build/dist-tools"])
   })
 
   it("honors non-default dirs", () => {
@@ -134,6 +143,47 @@ describe("discover", () => {
 })
 
 describe("layer resolution", () => {
+  it("matches top-down inheritance for every placement of three kinds across three scopes", () => {
+    const root = appTree({
+      ...layers,
+      "flows/build-tools/flow.ts": "",
+      "flows/build/flow.ts": "",
+      "flows/build/test/flow.ts": "",
+      "flows/build/test/unit/flow.mdx": ""
+    })
+    const defaults = { agent: "AGENT.ts", sandbox: "SANDBOX.ts", tools: "TOOLS.ts" }
+    const slots = ["flows", "flows/build", "flows/build/test"].flatMap((dir) =>
+      Object.entries(defaults).map(([kind, name]) => ({ dir, kind, file: `${dir}/${name}` }))
+    )
+
+    // Each of the nine files can independently be present or absent.
+    for (let mask = 0; mask < 2 ** slots.length; mask++) {
+      const present = slots.filter((_, index) => (mask & (1 << index)) !== 0)
+      for (const slot of slots) {
+        const path = join(root, slot.file)
+        const enabled = present.includes(slot)
+        if (existsSync(path) === enabled) continue
+        if (enabled) writeFileSync(path, "")
+        else rmSync(path)
+      }
+
+      // Pass defaults down the fixed tree. Only declarations at a node
+      // replace inherited fields, and build-tools is a sibling of build.
+      const local = (dir: string) =>
+        Object.fromEntries(present.filter((slot) => slot.dir === dir).map((slot) => [slot.kind, slot.file]))
+      const shared = { ...defaults, ...local("flows") }
+      const build = { ...shared, ...local("flows/build") }
+      const test = { ...build, ...local("flows/build/test") }
+      const routes = discover({ root, dirs })
+      expect(routes.flows, `overrides: ${present.map((slot) => slot.file).join(", ")}`).toEqual([
+        { id: "build-tools", file: "flows/build-tools/flow.ts", ...shared },
+        { id: "build", file: "flows/build/flow.ts", ...build },
+        { id: "build/test", file: "flows/build/test/flow.ts", ...test },
+        { id: "build/test/unit", file: "flows/build/test/unit/flow.mdx", ...test }
+      ])
+    }
+  })
+
   it("resolves the nearest ancestor AGENT.ts and merges nothing", () => {
     const root = appTree({
       ...layers,
@@ -350,6 +400,72 @@ describe("render", () => {
 })
 
 describe("writeRoutes", () => {
+  it("recovers from removing the last applicable layer and only regenerates the affected table", () => {
+    const root = appTree({
+      ...layers,
+      "flows/run/flow.ts": "",
+      "flows/run/TOOLS.ts": layers["TOOLS.ts"],
+      "flows/run/child/TOOLS.ts": layers["TOOLS.ts"],
+      "flows/runner/TOOLS.ts": layers["TOOLS.ts"]
+    })
+    writeRoutes({ root, dirs })
+    const runtime = join(root, "routes.gen.ts")
+    const original = readFileSync(runtime)
+    const check = () => writeRoutes({ root, dirs, check: true })
+
+    // Removing a shadowed default has no effect. Neither a descendant nor
+    // a similarly named sibling can fill the gap once the override goes.
+    rmSync(join(root, "TOOLS.ts"))
+    expect(check().files).toEqual({ "routes.gen.ts": "clean", "routes.ui.gen.ts": "clean" })
+    rmSync(join(root, "flows/run/TOOLS.ts"))
+    expect(() => writeRoutes({ root, dirs })).toThrowError(expect.objectContaining({
+      code: "missing_layer",
+      message: expect.stringContaining("no TOOLS.ts found for flows/run")
+    }))
+    expect(readFileSync(runtime)).toEqual(original)
+
+    writeFileSync(join(root, "TOOLS.ts"), layers["TOOLS.ts"])
+    expect(check()).toEqual({
+      files: { "routes.gen.ts": "stale", "routes.ui.gen.ts": "clean" },
+      stale: ["routes.gen.ts"],
+      counts: { pages: 0, panes: 0, flows: 1 }
+    })
+    expect(readFileSync(runtime)).toEqual(original)
+    expect(writeRoutes({ root, dirs }).files).toEqual({ "routes.gen.ts": "written", "routes.ui.gen.ts": "clean" })
+    expect(check().stale).toEqual([])
+  })
+
+  it("loads the right modules for four colliding route names with different inherited layers", async () => {
+    const ids = ["ship-fast-now", "ship-fast/now", "ship/fast-now", "ship/fast/now"]
+    const root = appTree({
+      "AGENT.ts": "export const Agent = 'root agent'",
+      "SANDBOX.ts": "export const Sandbox = 'root sandbox'",
+      "TOOLS.ts": "export const Tools = 'root tools'",
+      "flows/ship/AGENT.ts": "export const Agent = 'ship agent'",
+      "flows/ship/fast/SANDBOX.ts": "export const Sandbox = 'fast sandbox'",
+      "flows/ship-fast/TOOLS.ts": "export const Tools = 'ship-fast tools'",
+      ...Object.fromEntries(ids.map((id) => [`flows/${id}/flow.ts`, `export const Flow = 'flow ${id}'`])),
+      ...Object.fromEntries(ids.map((id) => [`app/${id}/page.tsx`, `export default 'page ${id}'`]))
+    })
+    writeRoutes({ root, dirs })
+    const runtime = await import(pathToFileURL(join(root, "routes.gen.ts")).href)
+    const ui = await import(pathToFileURL(join(root, "routes.ui.gen.ts")).href)
+
+    expect(runtime.flows).toEqual(ids.map((id) => ({
+      id,
+      file: `flows/${id}/flow.ts`,
+      spec: `flow ${id}`,
+      agent: id.startsWith("ship/") ? "ship agent" : "root agent",
+      sandbox: id === "ship/fast/now" ? "fast sandbox" : "root sandbox",
+      tools: id === "ship-fast/now" ? "ship-fast tools" : "root tools"
+    })))
+    expect(ui.pages).toEqual(ids.map((id) => ({
+      route: `/${id}`,
+      file: `app/${id}/page.tsx`,
+      component: `page ${id}`
+    })))
+  })
+
   it("writes both files, then reports them clean on a second run", () => {
     const root = appTree({ ...layers, "app/page.tsx": "export default () => null\n" })
     const first = writeRoutes({ root, dirs })
