@@ -67,9 +67,13 @@ export const make = (kind: Kind, message: string): Observation => ({ kind, messa
 
 /**
  * Renders an observation as one context line for the next author call.
+ * Only the rendered line changes. The journal retains the original message.
  *
  * @category projections
  * @since 0.1.0
  * @slop
  */
-export const render = (observation: Observation): string => `[${observation.kind}] ${observation.message}`
+export const render = (observation: Observation): string => {
+  const line = observation.message.replace(/[\n\v\f\r\u0085\u2028\u2029]+/gu, " ")
+  return `[${observation.kind}] ${line}`
+}

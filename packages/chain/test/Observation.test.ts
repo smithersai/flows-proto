@@ -9,6 +9,13 @@ describe("Observation", () => {
     })
   })
 
+  it("keeps multiline failures on one context line without rewriting journal text", () => {
+    const message = "first\r\nsecond\n\nthird\rfourth\u2028fifth\u2029sixth\u0085last"
+    const observation = Observation.make("call_failed", message)
+    expect(Observation.render(observation)).toBe("[call_failed] first second third fourth fifth sixth last")
+    expect(observation.message).toBe(message)
+  })
+
   it("renders one context line", () => {
     expect(Observation.render(Observation.make("shape", "no block"))).toBe("[shape] no block")
   })

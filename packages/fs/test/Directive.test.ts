@@ -10,6 +10,13 @@ describe("Directive", () => {
     expect(Directive.compile("remote")).toEqual(Placement.remote())
   })
 
+  it("rejects raw directives and misspelled placements from JavaScript", () => {
+    // @ts-expect-error Registry discovery must normalize source directives first.
+    expect(() => Directive.compile("use server")).toThrow(TypeError)
+    // @ts-expect-error JavaScript callers can pass an unsupported placement.
+    expect(() => Directive.compile("remtoe")).toThrow(TypeError)
+  })
+
   it("returns serializable placement annotation data", () => {
     const placements = [
       Directive.compile("client"),

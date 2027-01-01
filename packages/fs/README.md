@@ -21,6 +21,8 @@ npm install @smthrs/fs
 | `@smthrs/fs/Incur`       | `createCli`                                                             | Projects routes into an Incur CLI.                                         |
 | `@smthrs/fs/Route`       | `Kind`, `Route`, `Name`, `Input`, `Output`, `load`                      | Defines route models and lazily loads selected module routes.              |
 
+`Directive.compile` accepts the normalized literals `"client"`, `"local"`, `"sandbox"` and `"remote"`. Pass the placement from registry discovery. Raw source directives such as `"use server"` and unknown values throw a `TypeError`.
+
 ```ts
 import { Command, FileRouter, FlowInvoker } from "@smthrs/fs"
 import { Effect, Layer } from "effect"

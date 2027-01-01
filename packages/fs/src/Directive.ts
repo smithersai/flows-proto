@@ -20,6 +20,8 @@ export type Literal = "client" | "local" | "sandbox" | "remote"
  * Registry discovery has already normalized source directives (including
  * `"use server"`) before this boundary.
  *
+ * @throws {TypeError} If the value is not a normalized placement literal.
+ *
  * @category constructors
  * @since 0.1.0
  * @slop
@@ -34,5 +36,9 @@ export const compile = (literal: Literal): Placement.Placement => {
       return Placement.sandbox()
     case "remote":
       return Placement.remote()
+    default:
+      throw new TypeError("Directive.compile expects client, local, sandbox, or remote", {
+        cause: literal satisfies never
+      })
   }
 }

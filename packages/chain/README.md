@@ -31,6 +31,8 @@ The result is `{ _tag: "Done", value: "ready" }`. The mock supplies one fenced f
 
 Each item in `{ context: [...] }` becomes one string in the author input. Strings pass through unchanged. Records and arrays become JSON text, so a handoff like `{ files: ["a.ts"] }` retains the file list.
 
+When the author retries a rejected step, each observation occupies one context line. For example, `Observation.render(Observation.make("shape", "first\nsecond"))` returns `"[shape] first second"`. The journal keeps the original line break.
+
 Return one nonempty `flow` block. Put the opening and closing fences on their own lines. If the body contains triple-backtick fences, use four backticks around the outer block. The closing fence must be at least as long as the opening fence. Extraction accepts LF and CRLF and preserves whitespace and line endings inside the body.
 
 ## Replay and resume
