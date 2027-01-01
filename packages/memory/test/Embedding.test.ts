@@ -115,6 +115,49 @@ describe("Embedding", () => {
     expect(Embedding.inProcessModel).toBe("flows-embedding/in-process-v1")
   })
 
+  it("preserves v1 coordinates for every three-symbol word over a mixed Unicode alphabet", () => {
+    // Fixed v1 buckets at positions 0, 1 and 2 after NFKC and lowercasing.
+    // Derived with integer arithmetic: |signed32((code point + position) * 16777619)| mod 64.
+    const alphabet = [
+      // Mathematical bold A becomes "a" only when NFKC runs before lowercasing.
+      ["\u{1D400}", 51, 6, 25],
+      ["b", 6, 25, 44],
+      ["c", 25, 44, 63],
+      ["E\u0301", 53, 34, 15],
+      ["🦊", 2, 47, 28],
+      ["~", 26, 45, 0],
+      ["ß", 51, 32, 13]
+    ] as const
+
+    for (const a of alphabet) {
+      for (const b of alphabet) {
+        for (const c of alphabet) {
+          const word = a[0] + b[0] + c[0]
+          // Sum the three signed basis vectors, including collisions and cancellations.
+          const raw = Array.from({ length: 64 }, (_, i) =>
+            Number(i === a[1]) - Number(i === b[2]) + Number(i === c[3])
+          )
+          const norm = Math.hypot(...raw)
+          expect(Embedding.inProcessVector(word), word).toEqual(raw.map((value) => value / norm))
+        }
+      }
+    }
+  })
+
+  it("handles full cancellation and expanding characters in one in-process batch", async () => {
+    const service = Embedding.makeInProcess()
+    // 'b' at position 0 and 'a' at position 1 both land in bucket 6 with opposite signs.
+    const result = await Effect.runPromise(service.embedMany(["ba", "ﬃ", "İ"]))
+    // NFKC expands the ligature to "ffi". Lowercasing İ yields "i" plus a combining dot.
+    const ffi = Array.from({ length: 64 }, (_, i) => Number(i === 18) - Number(i === 37) + Number(i === 49))
+    const dottedI = Array.from({ length: 64 }, (_, i) => Number(i === 11) - Number(i === 24))
+    expect(result.embeddings.map(({ vector }) => vector)).toEqual([
+      Array.from({ length: 64 }, () => 0),
+      ffi.map((value) => value / Math.sqrt(3)),
+      dottedI.map((value) => value / Math.sqrt(2))
+    ])
+  })
+
   it("provides the in-process implementation as a layer", async () => {
     const embedded = await Effect.runPromise(
       embeddingService.pipe(
