@@ -16,6 +16,21 @@ describe("Observation", () => {
     expect(observation.message).toBe(message)
   })
 
+  it("preserves every UTF-16 code unit except hard line breaks, isolated and between breaks", () => {
+    // LF, VT, FF, CR, NEL, line separator and paragraph separator.
+    const breaks = new Set([0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029])
+    for (let code = 0; code <= 0xffff; code++) {
+      const unit = String.fromCharCode(code)
+      const message = `|${unit}|\v${unit}\f`
+      // A break joins VT and FF into one run. Even a horizontal space separates them.
+      const line = breaks.has(code) ? "| | " : `|${unit}| ${unit} `
+      const observation = Observation.make("script_failed", message)
+      const label = `UTF-16 unit 0x${code.toString(16)}`
+      expect(Observation.render(observation), label).toBe(`[script_failed] ${line}`)
+      expect(observation.message, label).toBe(message)
+    }
+  })
+
   it("renders one context line", () => {
     expect(Observation.render(Observation.make("shape", "no block"))).toBe("[shape] no block")
   })
