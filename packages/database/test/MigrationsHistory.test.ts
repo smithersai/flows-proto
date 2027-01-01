@@ -16,9 +16,7 @@ const withDatabase = <A, E>(program: Effect.Effect<A, E, SqlClient.SqlClient>) =
 type Entry = readonly [id: number, name: string]
 
 const combinations = (choices: ReadonlyArray<string | undefined>) =>
-  choices.flatMap((zero) =>
-    choices.flatMap((two) => choices.map((thousand) => ({ zero, two, thousand })))
-  )
+  choices.flatMap((zero) => choices.flatMap((two) => choices.map((thousand) => ({ zero, two, thousand }))))
 
 const entries = ({ zero, two, thousand }: ReturnType<typeof combinations>[number]): Array<Entry> => {
   const rows: Array<Entry> = []
@@ -87,43 +85,45 @@ describe("migration history on Durable Object SQLite", () => {
     })))
 
   it("forgets a rolled-back id zero when a peer applies it during retry backoff", () =>
-    withDatabase(Effect.gen(function*() {
-      const sql = yield* SqlClient.SqlClient
-      const conflicted = yield* Deferred.make<void>()
-      const zero: Migrations.MigrationSet = {
-        namespace: "core",
-        idOffset: 0,
-        migrations: { "0000_initial": Effect.asVoid(sql`CREATE TABLE items (id INTEGER PRIMARY KEY)`) }
-      }
-      let attempts = 0
-      const full: Migrations.MigrationSet = {
-        ...zero,
-        migrations: {
-          ...zero.migrations,
-          "0001_seed": Effect.gen(function*() {
-            attempts += 1
-            yield* sql`INSERT INTO items VALUES (${attempts})`
-            if (attempts === 1) {
-              yield* Deferred.succeed(conflicted, undefined)
-              return yield* Effect.fail({ code: "SQLITE_BUSY" })
-            }
-          })
+    withDatabase(
+      Effect.gen(function*() {
+        const sql = yield* SqlClient.SqlClient
+        const conflicted = yield* Deferred.make<void>()
+        const zero: Migrations.MigrationSet = {
+          namespace: "core",
+          idOffset: 0,
+          migrations: { "0000_initial": Effect.asVoid(sql`CREATE TABLE items (id INTEGER PRIMARY KEY)`) }
         }
-      }
+        let attempts = 0
+        const full: Migrations.MigrationSet = {
+          ...zero,
+          migrations: {
+            ...zero.migrations,
+            "0001_seed": Effect.gen(function*() {
+              attempts += 1
+              yield* sql`INSERT INTO items VALUES (${attempts})`
+              if (attempts === 1) {
+                yield* Deferred.succeed(conflicted, undefined)
+                return yield* Effect.fail({ code: "SQLITE_BUSY" })
+              }
+            })
+          }
+        }
 
-      const original = yield* Migrations.run([full]).pipe(Effect.forkChild({ startImmediately: true }))
-      yield* Deferred.await(conflicted)
-      // The client serializes the peer behind rollback. The clock keeps the
-      // original caller from retrying until the peer has committed id zero.
-      const peer = yield* Migrations.run([zero])
-      yield* TestClock.adjust("1 second")
-      const retried = yield* Fiber.join(original)
+        const original = yield* Migrations.run([full]).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(conflicted)
+        // The client serializes the peer behind rollback. The clock keeps the
+        // original caller from retrying until the peer has committed id zero.
+        const peer = yield* Migrations.run([zero])
+        yield* TestClock.adjust("1 second")
+        const retried = yield* Fiber.join(original)
 
-      expect(peer).toEqual([[0, "core_initial"]])
-      expect(retried).toEqual([[1, "core_seed"]])
-      expect(attempts).toBe(2)
-      expect(yield* sql`SELECT id FROM items`).toEqual([{ id: 2 }])
-      expect(yield* sql`SELECT migration_id, name FROM flows_migrations ORDER BY migration_id`.values)
-        .toEqual([...peer, ...retried])
-    }).pipe(Effect.provide(TestClock.layer()))))
+        expect(peer).toEqual([[0, "core_initial"]])
+        expect(retried).toEqual([[1, "core_seed"]])
+        expect(attempts).toBe(2)
+        expect(yield* sql`SELECT id FROM items`).toEqual([{ id: 2 }])
+        expect(yield* sql`SELECT migration_id, name FROM flows_migrations ORDER BY migration_id`.values)
+          .toEqual([...peer, ...retried])
+      }).pipe(Effect.provide(TestClock.layer()))
+    ))
 })

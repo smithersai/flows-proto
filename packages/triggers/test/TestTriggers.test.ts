@@ -18,9 +18,7 @@ const trigger: Trigger = {
 
 // Every four-arrival history, including retries and out-of-order delivery.
 const times = [-60_000, 0, 60_000]
-const histories = times.flatMap((a) =>
-  times.flatMap((b) => times.flatMap((c) => times.map((d) => [a, b, c, d])))
-)
+const histories = times.flatMap((a) => times.flatMap((b) => times.flatMap((c) => times.map((d) => [a, b, c, d]))))
 
 const runHistory = (history: ReadonlyArray<number>, overlap: Trigger["overlap"]) =>
   Effect.gen(function*() {

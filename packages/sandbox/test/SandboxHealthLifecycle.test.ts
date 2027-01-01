@@ -26,38 +26,41 @@ const model = (arrival: number, deadline: number, reply: typeof replies[number],
 
 describe("SandboxHealth check lifecycle", () => {
   // Odd arrival times and even deadlines give both orders without assuming a tie breaker.
-  it.each([2, 4, 6])("settles on the first event and releases the ping at a %i ms deadline", (deadline) =>
-    Effect.runPromise(
-      Effect.gen(function*() {
-        for (const arrival of [1, 3, 5, 7]) {
-          for (const reply of replies) {
-            const scenario = `${reply} at ${arrival} ms, deadline ${deadline} ms`
-            const expected = model(arrival, deadline, reply, scenario)
-            const exits: Array<string> = []
-            const answer = reply === "success"
-              ? Effect.void
-              : Effect.fail(new ProviderError({ code: reply, message: scenario }))
-            const ping = Effect.sleep(arrival).pipe(
-              Effect.andThen(answer),
-              Effect.onExit((exit) =>
-                Effect.sync(() => {
-                  exits.push(Exit.hasInterrupts(exit) ? "interrupted" : exit._tag)
-                })
+  it.each([2, 4, 6])(
+    "settles on the first event and releases the ping at a %i ms deadline",
+    (deadline) =>
+      Effect.runPromise(
+        Effect.gen(function*() {
+          for (const arrival of [1, 3, 5, 7]) {
+            for (const reply of replies) {
+              const scenario = `${reply} at ${arrival} ms, deadline ${deadline} ms`
+              const expected = model(arrival, deadline, reply, scenario)
+              const exits: Array<string> = []
+              const answer = reply === "success"
+                ? Effect.void
+                : Effect.fail(new ProviderError({ code: reply, message: scenario }))
+              const ping = Effect.sleep(arrival).pipe(
+                Effect.andThen(answer),
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    exits.push(Exit.hasInterrupts(exit) ? "interrupted" : exit._tag)
+                  })
+                )
               )
-            )
-            const check = yield* SandboxHealth.make({ ping }, { deadline }).check.pipe(Effect.forkChild)
+              const check = yield* SandboxHealth.make({ ping }, { deadline }).check.pipe(Effect.forkChild)
 
-            yield* TestClock.adjust(expected.at - 1)
-            expect(check.pollUnsafe(), scenario).toBeUndefined()
-            expect(exits, scenario).toEqual([])
-            yield* TestClock.adjust(1)
-            expect(check.pollUnsafe(), scenario).toBeDefined()
-            expect(yield* Fiber.join(check), scenario).toMatchObject(expected.state)
-            expect(exits, scenario).toEqual([expected.exit])
+              yield* TestClock.adjust(expected.at - 1)
+              expect(check.pollUnsafe(), scenario).toBeUndefined()
+              expect(exits, scenario).toEqual([])
+              yield* TestClock.adjust(1)
+              expect(check.pollUnsafe(), scenario).toBeDefined()
+              expect(yield* Fiber.join(check), scenario).toMatchObject(expected.state)
+              expect(exits, scenario).toEqual([expected.exit])
+            }
           }
-        }
-      }).pipe(Effect.provide(TestClock.layer()))
-    ))
+        }).pipe(Effect.provide(TestClock.layer()))
+      )
+  )
 
   it("isolates caller interruption, a concurrent deadline and a subsequent recovery", () =>
     Effect.runPromise(

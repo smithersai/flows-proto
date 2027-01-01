@@ -57,15 +57,18 @@ describe("Journal", () => {
     for (const seed of [[], [started]]) {
       for (const positions of traces) {
         const expected = expectedHistory(seed, positions)
-        const actual = await withJournal(Journal.layerMemory(seed), (journal) =>
-          Effect.forEach(writers, (event, i) =>
-            Effect.gen(function*() {
-              const result = yield* Effect.match(journal.append(event, positions[i]!), {
-                onFailure: (error) => error.code,
-                onSuccess: () => "appended"
-              })
-              return { result, snapshot: yield* journal.read }
-            })))
+        const actual = await withJournal(
+          Journal.layerMemory(seed),
+          (journal) =>
+            Effect.forEach(writers, (event, i) =>
+              Effect.gen(function*() {
+                const result = yield* Effect.match(journal.append(event, positions[i]!), {
+                  onFailure: (error) => error.code,
+                  onSuccess: () => "appended"
+                })
+                return { result, snapshot: yield* journal.read }
+              }))
+        )
         expect(actual, `seed length ${seed.length}, claims ${positions}`).toEqual(expected)
       }
     }

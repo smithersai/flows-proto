@@ -76,7 +76,9 @@ const checkHistory = (store: CacheStore.Service, history: ReadonlyArray<Command>
         } else {
           const outcome = head === undefined
             ? "Inserted"
-            : versions[head].result === versions[arg].result ? "ExistingSame" : "Conflict"
+            : versions[head].result === versions[arg].result
+            ? "ExistingSame"
+            : "Conflict"
           expect(yield* store.put(entry(key, arg)), key).toEqual({ _tag: outcome })
           head ??= arg
         }

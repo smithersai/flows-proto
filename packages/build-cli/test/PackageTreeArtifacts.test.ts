@@ -23,6 +23,10 @@ afterEach(async () => {
 
 const digest = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex")
 
+// Windows chmod controls writability. It cannot persist the POSIX execute bits.
+const windows = Os.platform() === "win32"
+const restoredMode = (executable: boolean): number => windows ? 0o666 : executable ? 0o755 : 0o644
+
 const states = {
   absent: undefined,
   empty: { bytes: Buffer.alloc(0), executable: false },
@@ -33,7 +37,7 @@ const states = {
 type State = keyof typeof states
 const choices = Object.keys(states) as Array<State>
 const trees = choices.flatMap((tool) =>
-  choices.flatMap((data) => ["", "bin/tool", "data"].map((link) => ({ tool, data, link })))
+  choices.flatMap((data) => ["", join("bin", "tool"), "data"].map((link) => ({ tool, data, link })))
 )
 
 const expectedTree = (tool: State, data: State, link: string): PackageTree.OutDirManifest => {
@@ -41,7 +45,13 @@ const expectedTree = (tool: State, data: State, link: string): PackageTree.OutDi
   const addFile = (path: string, state: State) => {
     const file = states[state]
     if (file !== undefined) {
-      entries.push({ path, kind: "file", digest: digest(file.bytes), executable: file.executable, target: "" })
+      entries.push({
+        path,
+        kind: "file",
+        digest: digest(file.bytes),
+        executable: !windows && file.executable,
+        target: ""
+      })
     }
   }
   addFile("bin/tool", tool)
@@ -82,14 +92,14 @@ describe("output tree round trip", () => {
     await Fs.mkdir(destination, { recursive: true })
     await Fs.writeFile(join(destination, "stale"), "old")
     await PackageTree.materializeManifest(root, cache, restored)
-    const paths = expected.entries.map((entry) => entry.path)
+    const paths = expected.entries.map((entry) => join(entry.path))
     if (states[tool] !== undefined) paths.push("bin")
     expect((await Fs.readdir(destination, { recursive: true })).sort()).toEqual(paths.sort())
     for (const [path, file] of files) {
       if (file === undefined) continue
       const output = join(destination, path)
       expect(await Fs.readFile(output)).toEqual(file.bytes)
-      expect((await Fs.lstat(output)).mode & 0o777).toBe(file.executable ? 0o755 : 0o644)
+      expect((await Fs.lstat(output)).mode & 0o777).toBe(restoredMode(file.executable))
     }
     if (link !== "") expect(await Fs.readlink(join(destination, "current"))).toBe(link)
     expect(await PackageTree.treeMatchesManifest(root, restored)).toBeUndefined()
@@ -132,7 +142,7 @@ describe("artifact restoration boundaries", () => {
     await Fs.rm(join(root, "release"), { recursive: true })
     await PackageTree.materializeFile(root, cache, file)
     expect(await Fs.readFile(output, "utf8")).toBe("first")
-    expect((await Fs.stat(output)).mode & 0o777).toBe(0o644)
+    expect((await Fs.stat(output)).mode & 0o777).toBe(restoredMode(false))
 
     await Fs.writeFile(output, "second")
     expect(await PackageTree.verifyFileManifest(root, cache, file)).toBeUndefined()
@@ -163,7 +173,7 @@ describe("artifact restoration boundaries", () => {
   })
 
   // Immediately before, at and after the 64 KiB streaming read boundary.
-  it.each([65535, 65536, 65537])("shares a %i-byte blob across outputs with distinct modes", async (n) => {
+  it.each([65535, 65536, 65537])("shares a %i-byte blob across outputs with different requested modes", async (n) => {
     const bytes = Buffer.alloc(n, 0x41)
     bytes[n - 1] = 0xff
     const build = join(root, "build")
@@ -172,7 +182,7 @@ describe("artifact restoration boundaries", () => {
     await Fs.writeFile(join(build, "tool"), bytes)
     await Fs.chmod(join(build, "tool"), 0o755)
     const file = await PackageTree.captureFile(build, cache, "tool", root)
-    expect(file).toEqual({ path: "tool", digest: digest(bytes), executable: true })
+    expect(file).toEqual({ path: "tool", digest: digest(bytes), executable: !windows })
     expect(await PackageTree.verifyFileManifest(root, cache, file)).toBeUndefined()
     const tree = await PackageTree.captureOutDir(build, cache, outDir, root)
     await Fs.rm(build, { recursive: true })
@@ -186,7 +196,7 @@ describe("artifact restoration boundaries", () => {
     await PackageTree.materializeManifest(root, cache, tree)
     expect((await Fs.readFile(join(root, "tool"))).equals(bytes)).toBe(true)
     expect((await Fs.readFile(join(root, outDir, "data"))).equals(bytes)).toBe(true)
-    expect((await Fs.stat(join(root, "tool"))).mode & 0o777).toBe(0o755)
-    expect((await Fs.stat(join(root, outDir, "data"))).mode & 0o777).toBe(0o644)
+    expect((await Fs.stat(join(root, "tool"))).mode & 0o777).toBe(restoredMode(true))
+    expect((await Fs.stat(join(root, outDir, "data"))).mode & 0o777).toBe(restoredMode(false))
   })
 })

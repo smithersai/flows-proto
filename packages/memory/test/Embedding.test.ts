@@ -134,9 +134,7 @@ describe("Embedding", () => {
         for (const c of alphabet) {
           const word = a[0] + b[0] + c[0]
           // Sum the three signed basis vectors, including collisions and cancellations.
-          const raw = Array.from({ length: 64 }, (_, i) =>
-            Number(i === a[1]) - Number(i === b[2]) + Number(i === c[3])
-          )
+          const raw = Array.from({ length: 64 }, (_, i) => Number(i === a[1]) - Number(i === b[2]) + Number(i === c[3]))
           const norm = Math.hypot(...raw)
           expect(Embedding.inProcessVector(word), word).toEqual(raw.map((value) => value / norm))
         }
