@@ -164,7 +164,8 @@ export const capRecord = (record: ClientErrorRecord): ClientErrorRecord => {
   while (head.length > 0 && sizeOf(withHead(head)) > CLIENT_ERROR_RECORD_MAX_BYTES) {
     head = head.slice(0, Math.floor(head.length * 0.75))
   }
-  return withHead(head)
+  // As with metadata, a UTF-16 cut can leave half a supplementary character.
+  return withHead(head.replace(/[\uD800-\uDBFF]$/, ""))
 }
 
 /**
@@ -176,10 +177,10 @@ export const capRecord = (record: ClientErrorRecord): ClientErrorRecord => {
  */
 export const bounded = (records: ReadonlyArray<ClientErrorRecord>): Array<ClientErrorRecord> => {
   const kept: Array<ClientErrorRecord> = []
-  // Two bytes of array framing per record ("[", "]", and the commas between).
+  // The brackets cost two bytes. Only adjacent records need a comma.
   let used = 2
   for (const record of records.slice(0, CLIENT_ERROR_LOG_LIMIT)) {
-    const cost = sizeOf(record) + 1
+    const cost = sizeOf(record) + (kept.length > 0 ? 1 : 0)
     // The newest report is kept whatever it costs: a log that answers
     // nothing because one report was too big has failed at its only job.
     if (kept.length > 0 && used + cost > CLIENT_ERROR_LOG_MAX_BYTES) break
