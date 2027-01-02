@@ -68,6 +68,19 @@ describe("ScoreGate", () => {
     )
   })
 
+  it("distinguishes invalid scores from threshold misses one representable step from the endpoints", async () => {
+    const score = (value: number) => ScoreGate.expectScores([{ ...samples[0]!, kind: "score", value }])
+    for (const value of [-Number.MIN_VALUE, 1 + Number.EPSILON]) {
+      const error = await Effect.runPromise(Effect.flip(score(value).min(0)))
+      expect(error).toMatchObject({ code: "invalid_score", actual: value })
+    }
+    const belowOne = 1 - Number.EPSILON / 2
+    const miss = await Effect.runPromise(Effect.flip(score(belowOne).mean(1)))
+    expect(miss).toMatchObject({ code: "mean_below_threshold", threshold: 1, actual: belowOne })
+    const zeroMiss = await Effect.runPromise(Effect.flip(score(0).min(Number.MIN_VALUE)))
+    expect(zeroMiss).toMatchObject({ code: "min_below_threshold", threshold: Number.MIN_VALUE, actual: 0 })
+  })
+
   it("rejects invalid thresholds", async () => {
     await expectFailure(ScoreGate.expectScores(samples).mean(1.1), "invalid_threshold", 1.1, 1.1)
     await expectFailure(ScoreGate.expectScores(samples).min(Number.NaN), "invalid_threshold", Number.NaN, Number.NaN)
@@ -121,6 +134,89 @@ describe("ScoreGate.suite", () => {
       ScoreGate.suite({ cases: [{ name: "x", input: 1, minScore: 0.9 }, ...repeated.slice(1)], run })
     )
     expect(report.verdict._tag).toBe("Passed")
+  })
+
+  it("weights individual samples and applies separate minimums to repeated cases", async () => {
+    // Scores are integer half-points. Count points and compare by cross multiplication
+    // so the oracle never averages case means or relies on a floating-point cutoff.
+    const points = [0, 1, 2]
+    const batches = [[], ...points.map((x) => [x]), ...points.flatMap((x) => points.map((y) => [x, y]))]
+    expect(new Set(batches.map((batch) => batch.join(","))).size).toBe(13)
+    const model = (first: ReadonlyArray<number>, second: ReadonlyArray<number>, gates: ScoreGate.SuiteGates) => {
+      const all = [...first, ...second]
+      const total = all.filter((x) => x === 1).length + 2 * all.filter((x) => x === 2).length
+      if (gates.mean !== undefined && 2 * total < 3 * all.length) {
+        return { code: "mean_below_threshold", threshold: 0.75, actual: total / (2 * all.length) }
+      }
+      if (gates.min !== undefined && all.includes(0)) {
+        return { code: "min_below_threshold", threshold: 0.5, actual: 0 }
+      }
+      if (first.includes(0)) return { code: "case_below_threshold", threshold: 0.5, actual: 0 }
+      if (second.some((x) => x < 2)) {
+        return { code: "case_below_threshold", threshold: 1, actual: second.includes(0) ? 0 : 0.5 }
+      }
+      const reasons: Array<string> = []
+      if (all.length === 0 && gates.mean !== undefined) reasons.push("No score samples for mean gate")
+      if (all.length === 0 && gates.min !== undefined) reasons.push("No score samples for min gate")
+      for (const batch of [first, second]) {
+        if (batch.length === 0) reasons.push("No score samples for case repeat")
+      }
+      return reasons.length === 0 ? { _tag: "Passed" } : { _tag: "Inconclusive", reasons }
+    }
+
+    // 13 ordered batches per invocation, with all four global gate configurations.
+    for (const first of batches) {
+      for (const second of batches) {
+        for (const gates of [{}, { mean: 0.75 }, { min: 0.5 }, { mean: 0.75, min: 0.5 }]) {
+          const run = ScoreGate.suite({
+            cases: [
+              { name: "repeat", input: first, minScore: 0.5 },
+              { name: "repeat", input: second, minScore: 1 }
+            ],
+            run: ({ name, input }) => Effect.succeed(input.map((x) => sampleFor(name, x / 2))),
+            gates
+          })
+          const result = await Effect.runPromise(Effect.match(run, {
+            onFailure: ({ code, threshold, actual }) => ({ code, threshold, actual }),
+            onSuccess: (report) => report.verdict
+          }))
+          expect(result, JSON.stringify({ first, second, gates })).toEqual(model(first, second, gates))
+        }
+      }
+    }
+  })
+
+  it("retains ordered judge reasons and later scores across a runner defect despite failing gates", async () => {
+    const unavailable = (reason: string): ScoreGate.ScoreSample => ({
+      case: "first",
+      stepKey: "review",
+      scorer: "quality",
+      kind: "inconclusive",
+      reason
+    })
+    const partial = [unavailable("offline"), sampleFor("first", 0), unavailable("timed out")]
+    const last = sampleFor("last", 0.5)
+    const report = await Effect.runPromise(
+      ScoreGate.suite({
+        cases: [...cases, { name: "last", input: "c" }],
+        run: ({ name }) =>
+          name === "second"
+            ? Effect.die(new Error("judge crashed"))
+            : Effect.succeed(name === "first" ? partial : [last]),
+        gates: { mean: 1, min: 1 }
+      })
+    )
+    expect(report.samples).toEqual([...partial, last])
+    expect(report.cases.map((item) => item.verdict)).toEqual([
+      { _tag: "Inconclusive", reasons: ["offline", "timed out"] },
+      { _tag: "Inconclusive", reasons: [expect.stringContaining("judge crashed")] },
+      { _tag: "Scored" }
+    ])
+    expect(report.verdict).toEqual({
+      _tag: "Inconclusive",
+      reasons: ["offline", "timed out", expect.stringContaining("Case 'second'")]
+    })
+    expect(ScoreGate.ciGrade(report).exitCode).toBe(5)
   })
 
   it("runs every case, applies gates, and passes", async () => {

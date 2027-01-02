@@ -15,6 +15,66 @@ const entries: ReadonlyArray<JournalEntryLike> = [
 const exit = <E>(effect: Effect.Effect<void, E>) => Effect.runPromiseExit(effect)
 
 describe("JournalAssertions", () => {
+  const failureOf = (assertion: Effect.Effect<void, JournalAssertionError>) =>
+    Effect.runPromise(Effect.match(assertion, {
+      onFailure: (error) => error,
+      onSuccess: () => undefined
+    }))
+
+  it("recognizes exactly the subsequences of every binary journal through length five", async () => {
+    const words = (length: number): Array<string> =>
+      length === 0 ? [""] : words(length - 1).flatMap((word) => [word + "a", word + "b"])
+    const domain = [0, 1, 2, 3, 4, 5].flatMap(words)
+    expect(new Set(domain).size).toBe(63)
+
+    for (const history of domain) {
+      const keys = [...history]
+      const journal = expectJournal(
+        keys.map((stepKey, index) => ({ index, stepKey, kind: "step", outcome: "completed" }))
+      )
+      // Enumerate every subset of positions, preserving order and multiplicity.
+      const subsequences = new Set<string>()
+      for (let mask = 0; mask < 2 ** keys.length; mask++) {
+        subsequences.add(keys.filter((_, index) => (mask & (1 << index)) !== 0).join(""))
+      }
+      for (const query of domain) {
+        const result = await failureOf(journal.executedInOrder([...query]))
+        const check = expect(result, `history="${history}", query="${query}"`)
+        if (subsequences.has(query)) check.toBeUndefined()
+        else check.toMatchObject({ code: "execution_order_mismatch", expected: [...query], actual: keys })
+      }
+    }
+  })
+
+  it("checks every retry's idempotency key within the inclusive journal index boundary", async () => {
+    const attempt = (index: number, value: unknown): JournalEntryLike => ({
+      index,
+      stepKey: "send",
+      kind: "effect",
+      outcome: "failed",
+      value
+    })
+    const history = [
+      attempt(4, { idempotencyKey: "original" }),
+      { ...attempt(7, null), stepKey: "other" },
+      attempt(10, { idempotencyKey: "changed" }),
+      attempt(13, null)
+    ]
+    const journal = expectJournal(history)
+    const through = (index: number) => expectJournal(journal.prefix(index)).effect("send")
+    await Effect.runPromise(through(3).journaledAtMostOnce())
+    const absent = await failureOf(through(3).idempotencyKey("original"))
+    expect(absent).toMatchObject({ code: "missing_idempotency_key", expected: "original" })
+    const unkeyed = await failureOf(journal.effect("other").idempotencyKey("original"))
+    expect(unkeyed).toMatchObject({ code: "idempotency_key_mismatch", expected: "original" })
+    expect(unkeyed?.actual).toBeUndefined()
+    await Effect.runPromise(through(9).idempotencyKey("original"))
+    const duplicate = await failureOf(through(10).journaledAtMostOnce())
+    expect(duplicate).toMatchObject({ code: "effect_journaled_more_than_once", expected: 1, actual: 2 })
+    const mismatch = await failureOf(through(13).idempotencyKey("original"))
+    expect(mismatch).toMatchObject({ code: "idempotency_key_mismatch", expected: "original", actual: "changed" })
+  })
+
   it("accepts every supported assertion", async () => {
     await Effect.runPromise(
       Effect.gen(function*() {
@@ -57,6 +117,34 @@ describe("JournalAssertions", () => {
 })
 
 describe("Divergence", () => {
+  it("attributes a truncated replay to the first unpaired entry's recorded index in either direction", async () => {
+    const history = entries.map((entry) => ({ ...entry, index: 10 + entry.index * 5 }))
+    const prefix = expectJournal(history).prefix(14)
+    for (const [expected, actual] of [[history, prefix], [prefix, history]] as const) {
+      const error = await Effect.runPromise(Effect.flip(assertNoDivergence(expected, actual)))
+      expect(error).toBeInstanceOf(FixtureDivergenceError)
+      expect(error).toMatchObject({ code: "fixture_divergence", index: 15, field: "entry" })
+      expect(error.expected).toBe(expected[1])
+      expect(error.actual).toBe(actual[1])
+    }
+  })
+
+  it("distinguishes which failure a cyclic cause points back to", () => {
+    const failed = (target: "inner" | "outer"): JournalEntryLike => {
+      const inner = new Error("retry", { cause: undefined })
+      const outer = new Error("send", { cause: inner })
+      inner.cause = target === "outer" ? outer : inner
+      return { ...entries[1]!, outcome: "failed", value: outer }
+    }
+    const expected = failed("outer")
+    const actual = failed("inner")
+    expect(Option.isNone(firstDivergence([expected], [failed("outer")]))).toBe(true)
+    const difference = Option.getOrThrow(firstDivergence([expected], [actual]))
+    expect(difference.field).toBe("value")
+    expect(difference.expected).toBe(expected.value)
+    expect(difference.actual).toBe(actual.value)
+  })
+
   it.each([NaN, Infinity, -Infinity])("distinguishes nested %s from null and its string form", (value) => {
     const journal = (n: unknown) => [{ ...entries[0]!, value: { samples: [n] } }]
     expect(Option.isNone(firstDivergence(journal(value), journal(value)))).toBe(true)
