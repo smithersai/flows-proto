@@ -19,6 +19,49 @@ const withFixture = async <A>(use: (root: string) => Promise<A>): Promise<A> => 
 }
 
 describe("Runtime.satisfies", () => {
+  const operators = ["", "=", "<", "<=", ">", ">="] as const
+
+  it("agrees with fixed-width base-11 ordering for every pair of one to four components from {0, 2, 10}", () => {
+    // Each component fits in one base-11 digit. Missing low digits contribute
+    // zero, so the rank models padding without parsing or comparing strings.
+    const versions: Array<{ text: string; rank: number }> = []
+    let tuples: Array<Array<number>> = [[]]
+    for (let length = 1; length <= 4; length += 1) {
+      tuples = tuples.flatMap((prefix) => [0, 2, 10].map((part) => [...prefix, part]))
+      for (const tuple of tuples) {
+        const [a = 0, b = 0, c = 0, d = 0] = tuple
+        versions.push({ text: tuple.join("."), rank: a * 11 ** 3 + b * 11 ** 2 + c * 11 + d })
+      }
+    }
+
+    expect(new Set(versions.map(({ text }) => text)).size).toBe(120)
+    for (const { text: bound, rank: b } of versions) {
+      for (const { text: version, rank: v } of versions) {
+        const results = Object.fromEntries(operators.map((op) => [op, Runtime.satisfies(op + bound, version)]))
+        expect(results, `version ${version}, bound ${bound}`).toEqual({
+          "": v === b,
+          "=": v === b,
+          "<": v < b,
+          "<=": v <= b,
+          ">": v > b,
+          ">=": v >= b
+        })
+      }
+    }
+  })
+
+  it("rejects malformed components on either side even when an earlier component decides the order", () => {
+    for (const part of ["", "2e1", "0x10", "1 2", "v2", "2x", "9007199254740992"]) {
+      const invalid = `2.${part}.0`
+      for (const op of operators) {
+        expect(Runtime.satisfies(op + invalid, "10"), `bound ${op}${invalid}`).toBe("unsupported_requirement")
+        expect(Runtime.satisfies(op + "10", invalid), `version ${invalid} against ${op}10`).toBe(
+          "unsupported_requirement"
+        )
+      }
+    }
+  })
+
   it("accepts an exact version and rejects any other", () => {
     expect(Runtime.satisfies("24.9.0", "24.9.0")).toBe(true)
     expect(Runtime.satisfies("=24.9.0", "24.9.0")).toBe(true)
@@ -47,6 +90,24 @@ describe("Runtime.satisfies", () => {
   it("drops a prerelease suffix rather than guessing its precedence", () => {
     expect(Runtime.satisfies("1.3.0", "1.3.0-canary.2")).toBe(true)
     expect(Runtime.satisfies(">=1.3.0", "1.3.0+build.7")).toBe(true)
+  })
+
+  it.each([
+    ">=1.2.3-beta <2.0.0",
+    ">=1.2.3+build.7<2.0.0",
+    "1.2.3-beta.1+build.7 || 2.0.0",
+    "1.2.3+build.7||2.0.0",
+    "1.2.3-beta - 2.0.0"
+  ])("rejects a range or union following a suffix: %s", async (requirement) => {
+    const version = "2.0.0"
+    expect(Runtime.satisfies(requirement, version)).toBe("unsupported_requirement")
+    const service = Runtime.makeNoop("node", { requirement, version, platform })
+    await expect(Effect.runPromise(service.verify)).rejects.toMatchObject({ code: "unsupported_requirement" })
+  })
+
+  it("ignores valid prerelease and build identifiers on a single bound", () => {
+    expect(Runtime.satisfies(" >= v1.2.3-rc-1.0+linux-x64.42 ", "1.2.3")).toBe(true)
+    expect(Runtime.satisfies(">1.2.3+build.7", "1.2.3-beta.2")).toBe(false)
   })
 
   it("accepts a leading v on either side", () => {
@@ -80,6 +141,17 @@ describe("Runtime.satisfies", () => {
 })
 
 describe("Runtime.makeNoop", () => {
+  it("preserves the measured spelling and distinguishes a strict mismatch from numeric overflow", async () => {
+    const verify = (requirement: string, version: string) =>
+      Effect.runPromise(Runtime.makeNoop("bun", { requirement, version, platform }).verify)
+
+    const measured = "v1.9007199254740991.0-canary.2+build.4"
+    expect(await verify(" >= v1.9007199254740991 ", measured)).toBe(measured)
+    await expect(verify(">1.9007199254740991", measured)).rejects.toMatchObject({ code: "unsatisfied" })
+    await expect(verify(">=1.9007199254740992", measured)).rejects.toMatchObject({ code: "unsupported_requirement" })
+    await expect(verify(">=1", "1.9007199254740992")).rejects.toMatchObject({ code: "unsupported_requirement" })
+  })
+
   it("reports the declaration and the fixed version without spawning", async () => {
     const service = Runtime.makeNoop("node", { requirement: ">=22.19.0", version: "24.9.0", platform })
     expect(service.name).toBe("node")
@@ -130,6 +202,40 @@ describe("Runtime.makeNoop", () => {
 })
 
 describe("Runtime measurement", () => {
+  it("rechecks the first version token and exit status on every verification of the same service", async () => {
+    await withFixture(async (root) => {
+      const executable = NodePath.join(root, "changing-node.mjs")
+      const writeProbe = (output: string, status = 0) =>
+        writeFixture(executable, `process.stdout.write(${JSON.stringify(output)})\nprocess.exitCode = ${status}\n`)
+      await writeProbe("v22.0.0\n")
+      const service = await Effect.runPromise(
+        Runtime.make("node", { requirement: ">=22", platform, executable }).pipe(
+          Effect.provide(fixtureServices(executable))
+        )
+      )
+      const verify = () => Effect.runPromise(service.verify)
+      expect(await verify()).toBe("22.0.0")
+
+      await writeProbe("v24.1.0\n", 7)
+      await expect(verify()).rejects.toMatchObject({
+        code: "probe_failed",
+        message: expect.stringContaining("status 7")
+      })
+
+      await writeProbe("unknown\nv24.1.0\n")
+      await expect(verify()).rejects.toMatchObject({
+        code: "probe_failed",
+        message: expect.stringContaining("no version")
+      })
+
+      await writeProbe("node v21.9.0 engine 24.1.0\n")
+      await expect(verify()).rejects.toMatchObject({ code: "unsatisfied", message: expect.stringContaining("21.9.0") })
+
+      await writeProbe("node\tv24.1.0\r\n")
+      expect(await verify()).toBe("24.1.0")
+    })
+  })
+
   it("measures the running Node binary through the unmodified host", async () => {
     const service = await Effect.runPromise(
       Runtime.make("node", { requirement: process.versions.node, executable: process.execPath, platform }).pipe(

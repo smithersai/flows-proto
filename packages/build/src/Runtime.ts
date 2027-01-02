@@ -205,12 +205,14 @@ const comparators = [">=", "<=", ">", "<", "="] as const
  * prerelease where an exact requirement was written.
  */
 const numericParts = (value: string): ReadonlyArray<number> | undefined => {
-  const core = value.trim().replace(/^v/, "").split(/[-+]/)[0]
-  if (core === undefined || core === "") return undefined
+  // Match the whole token before dropping the suffix. Otherwise a range or
+  // union after a prerelease or build identifier looks like a single bound.
+  const core = /^v?(\d+(?:\.\d+)*)(?:-[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/
+    .exec(value.trim())?.[1]
+  if (core === undefined) return undefined
   const parts = core.split(".")
   const numbers: Array<number> = []
   for (const part of parts) {
-    if (!/^\d+$/.test(part)) return undefined
     const parsed = Number(part)
     if (!Number.isSafeInteger(parsed)) return undefined
     numbers.push(parsed)
